@@ -35,7 +35,34 @@ jobs:
               tar -czf "dist/$name.tar.gz" -C staging "$name"
             fi
           done
+          # Docker: what "docker build" needs, taken from the files in the repository.
+          name="rjlp-mail-server-$version-docker"
+          root="staging/$name"
+          mkdir -p "$root"
+          git ls-files -z -- src/RJLP.MailServer Dockerfile .dockerignore rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt |
+            xargs -0 -I{} cp --parents {} "$root/"
+          cat > "$root/DOCKER.txt" <<NOTES
+          RJLP-Mail Server $version for Docker
+
+          1. Build the image, in this folder:
+               docker build -t rjlp-mail-server:$version .
+          2. Copy rjlp-mail-server.example.json to rjlp-mail-server.json and edit it. Set "DataDirectory": "/data",
+             and "Address": "0.0.0.0" under "Admin".
+          3. Create the container and give it the settings:
+               docker create --name rjlp-mail --restart unless-stopped -v rjlp-mail:/data -p 25:25 -p 80:80 -p 143:143 -p 443:443 -p 587:587 -p 993:993 -p 127.0.0.1:8443:8443 rjlp-mail-server:$version
+               docker cp rjlp-mail-server.json rjlp-mail:/data/rjlp-mail-server.json
+               docker run --rm -u 0 -v rjlp-mail:/data --entrypoint chown rjlp-mail-server:$version -R 1654:1654 /data
+               docker start rjlp-mail
+          4. Open https://localhost:8443. The setup code is in /data/admin-setup-token.txt:
+               docker cp rjlp-mail:/data/admin-setup-token.txt .
+
+          To upgrade: build the new image, "docker rm -f rjlp-mail", then repeat only the "docker create" and
+          "docker start" commands. Mail and settings stay in the "rjlp-mail" volume. Back up first.
+          NOTES
+          (cd staging && zip -qr "../dist/$name.zip" "$name")
           (cd dist && sha256sum * > SHA256SUMS)
+      - name: Check that the Docker image builds
+        run: docker build -q "staging/rjlp-mail-server-${GITHUB_REF_NAME#v}-docker"
       - name: Check that the server starts
         run: |
           set -euo pipefail
@@ -60,6 +87,7 @@ jobs:
           | Windows 10 / Server 2019 or newer | `...-win-x64.zip` |
           | Linux (x64) | `...-linux-x64.tar.gz` |
           | Linux (ARM64) | `...-linux-arm64.tar.gz` |
+          | Docker | `...-docker.zip` (see `DOCKER.txt` inside) |
 
           Unpack, then run `deploy\install-windows.ps1` (elevated PowerShell) or `sudo deploy/install-linux.sh`.
           Coming from ActiveSync-Server, run `deploy/migrate-from-activesync` instead. See TECHNICAL.md.

@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 1.0.0.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 1.0.1.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 

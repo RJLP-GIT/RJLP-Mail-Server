@@ -96,7 +96,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $relative) $target
     }
     $notes = @"
-RJLP-Mail-Server $Version for Docker
+RJLP-Mail Server $Version for Docker
 
 1. Build the image, in this folder:
      docker build -t rjlp-mail-server:$Version .
