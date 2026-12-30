@@ -1,0 +1,87 @@
+/* Styles a person can choose, over the frame in webmail.css. frame.js sets data-look and data-theme on the root
+   element, and puts any colours the person chose on the body, where they win over everything here. */
+.colours { display:flex; flex-wrap:wrap; gap:0 1.5rem; grid-column:1 / -1; }
+.colours input[type=color] { width:4rem; max-width:4rem; height:2rem; padding:2px; cursor:pointer; }
+
+/* How round each style's cards and controls are. */
+html[data-look=roundcube] body.outlook { --radius:4px; }
+html[data-look=firefox] body.outlook { --radius:12px; }
+html[data-look=outlook] body.outlook { --radius:4px; }
+
+/* ---- after Roundcube: a dark task bar, flat panes divided by lines, light blue ---- */
+html[data-look=roundcube] body.outlook {
+  --bg:#f4f4f4; --panel:#ffffff; --text:#2c363a; --muted:#68777d; --line:#dddddd; --accent:#0a7cad; --fill:#0a7cad; --fill-hover:#086489;
+  --suite:#f4f4f4; --suite-text:#2c363a; --rail:#2f3a3f; --rail-text:#e8eef1; --search:#ffffff; --select:#d9f1fc; --hover:#f0f6f8;
+  font-family:Roboto, "Segoe UI", system-ui, sans-serif;
+}
+html[data-theme=dark][data-look=roundcube] body.outlook {
+  --bg:#161b1d; --panel:#21292c; --text:#c5d1d3; --muted:#8c9ea4; --line:#374549; --accent:#4cc4f5; --fill:#0a7cad; --fill-hover:#0d92ca;
+  --suite:#161b1d; --suite-text:#c5d1d3; --rail:#12171a; --rail-text:#c5d1d3; --search:#2c373a; --select:#1d4556; --hover:#2a3538; --field:#2c373a; --field-line:#4a5a5f;
+}
+html[data-look=roundcube] .outlook { --shadow:none; }
+html[data-look=roundcube] .outlook main { gap:0; padding:0; border-top:1px solid var(--line); }
+html[data-look=roundcube] .outlook main > div:not(.modal-back) { border-radius:0; border-right:1px solid var(--line); }
+html[data-look=roundcube] .outlook main > .folders { background:var(--bg); }
+html[data-look=roundcube] .outlook #ribbon { margin:0; border-radius:0; border-bottom:1px solid var(--line); }
+html[data-look=roundcube] .outlook #message { margin:.5rem .5rem .5rem .5rem; }
+html[data-look=roundcube] .outlook nav { padding:.5rem 0; gap:0; }
+html[data-look=roundcube] .outlook nav button { border-radius:0; }
+html[data-look=roundcube] .outlook nav button[aria-current] { background:color-mix(in srgb, var(--rail-text) 16%, transparent); color:var(--rail-text); box-shadow:none; border-radius:0; }
+html[data-look=roundcube] .outlook .folders button[aria-current] { color:var(--accent); border-radius:0; }
+
+/* ---- after Firefox: soft greys, a rounded address-bar search, the open page as a raised tab ---- */
+html[data-look=firefox] body.outlook {
+  --bg:#f0f0f4; --panel:#ffffff; --text:#15141a; --muted:#5b5b66; --line:#e0e0e6; --accent:#0060df; --fill:#0060df; --fill-hover:#0250bb;
+  --suite:#f0f0f4; --suite-text:#15141a; --search:#ffffff; --select:#d6e6ff; --hover:#e4e4ea; --field:#ffffff; --field-line:#cfcfd8;
+  --shadow:0 0 4px rgba(0,0,0,.14); font-family:Inter, system-ui, "Segoe UI", sans-serif;
+}
+html[data-theme=dark][data-look=firefox] body.outlook {
+  --bg:#1c1b22; --panel:#2b2a33; --text:#fbfbfe; --muted:#bfbfc9; --line:#42414d; --accent:#00ddff; --fill:#0a6c7d; --fill-hover:#0d8398;
+  --suite:#1c1b22; --suite-text:#fbfbfe; --search:#42414d; --select:#3d4a63; --hover:#3a3944; --field:#42414d; --field-line:#5b5b66;
+  --shadow:0 0 6px rgba(0,0,0,.6);
+}
+html[data-look=firefox] .outlook header { border-bottom:0; }
+html[data-look=firefox] .outlook #search form { border-radius:999px; border:1px solid var(--field-line); box-shadow:var(--shadow); padding:0 .35rem; }
+html[data-look=firefox] .outlook #search form:focus-within { border-color:var(--accent); outline:2px solid var(--accent); outline-offset:-1px; }
+html[data-look=firefox] .outlook main > div:not(.modal-back), html[data-look=firefox] .outlook #ribbon { border-radius:10px; }
+html[data-look=firefox] .outlook button, html[data-look=firefox] .outlook a.button { border-radius:6px; }
+html[data-look=firefox] .outlook button.primary { border-radius:999px; padding-inline:1.1rem; }
+html[data-look=firefox] .outlook .item { border-radius:6px; }
+html[data-look=firefox] .outlook nav button[aria-current] { border-radius:10px; }
+html[data-look=firefox] .outlook nav button[aria-current]::before { left:.6rem; right:.6rem; top:0; bottom:auto; width:auto; height:2px; }
+
+/* ---- after Outlook for Windows: a blue title bar, a ribbon of large buttons, square panes ---- */
+html[data-look=outlook] body.outlook {
+  --bg:#f0f0f0; --panel:#ffffff; --text:#262626; --muted:#666666; --line:#d2d0ce; --accent:#0072c6; --fill:#0072c6; --fill-hover:#005a9e;
+  --suite:#0072c6; --suite-text:#ffffff; --search:#ffffff; --select:#cde6f7; --hover:#e6f2fa; --field-line:#c8c6c4;
+  --shadow:none; font-family:"Segoe UI", Calibri, system-ui, sans-serif;
+}
+html[data-theme=dark][data-look=outlook] body.outlook {
+  --bg:#1b1a19; --panel:#252423; --text:#f3f2f1; --muted:#b3b0ad; --line:#484644; --accent:#4ba0e8; --fill:#0f6cbd; --fill-hover:#2886de;
+  --suite:#0a0a0a; --suite-text:#ffffff; --search:#323130; --select:#10446b; --hover:#323130; --field:#323130; --field-line:#605e5c;
+}
+html[data-look=outlook] .outlook header { padding-block:.3rem; }
+html[data-look=outlook] .outlook #search form { border-radius:0; }
+html[data-look=outlook] .outlook button, html[data-look=outlook] .outlook a.button,
+html[data-look=outlook] .outlook input, html[data-look=outlook] .outlook select, html[data-look=outlook] .outlook textarea { border-radius:3px; }
+html[data-look=outlook] .outlook #ribbon { margin:0; border-radius:0; border-bottom:1px solid var(--line); align-items:stretch; }
+html[data-look=outlook] .outlook #ribbon .group { align-items:stretch; }
+html[data-look=outlook] .outlook #ribbon button { flex-direction:column; justify-content:center; gap:.2rem; min-width:4rem; padding:.25rem .5rem; font-size:12px; }
+html[data-look=outlook] .outlook #ribbon input, html[data-look=outlook] .outlook #ribbon select { align-self:center; }
+html[data-look=outlook] .outlook #ribbon button svg { width:1.6rem; height:1.6rem; }
+html[data-look=outlook] .outlook #ribbon button.primary { background:transparent; border-color:transparent; color:var(--text); font-weight:400; }
+html[data-look=outlook] .outlook #ribbon button.primary:hover { background:var(--hover); }
+html[data-look=outlook] .outlook #ribbon .primary svg { color:var(--accent); }
+html[data-look=outlook] .outlook:not(.signed-out) main { gap:1px; padding:1px 0 0; background:var(--line); }
+html[data-look=outlook] .outlook main > div:not(.modal-back) { border-radius:0; }
+html[data-look=outlook] .outlook #message { margin:.4rem .4rem .4rem 0; border-radius:0; }
+html[data-look=outlook] .outlook nav { border-right:1px solid var(--line); }
+html[data-look=outlook] .outlook nav button[aria-current] { border-radius:0; box-shadow:none; }
+html[data-look=outlook] .outlook .item .avatar { border-radius:50%; }
+
+@media (max-width:52rem) {
+  html[data-look] .outlook:not(.signed-out) main { padding:.5rem; gap:.5rem; }
+}
+
+/* A wide page stands alone on the background, with no hairlines beside it. */
+html[data-look=outlook] .outlook:not(.signed-out) main:has(> .full) { background:var(--bg); }

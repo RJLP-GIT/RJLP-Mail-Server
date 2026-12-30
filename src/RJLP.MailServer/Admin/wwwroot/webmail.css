@@ -1,0 +1,340 @@
+/* Webmail: a suite header, an app rail down the left and card-like panes, in light or dark.
+   The theme is chosen by webmail.js, which sets data-theme on the root element. */
+body.outlook {
+  --bg:#f3f2f1; --panel:#fff; --text:#242424; --muted:#616161; --line:#e1dfdd; --accent:#0f6cbd; --fill:#0f6cbd; --fill-hover:#115ea3;
+  --suite:#0f6cbd; --suite-text:#fff; --search:#fff; --select:#cfe4fa; --hover:#f0f0f0; --field:#fff; --field-line:#d1d1d1;
+  --danger:#b10e1c; --warn:#8a5a00; --ok:#0e7a0d; --shadow:0 1px 2px rgba(0,0,0,.08), 0 2px 8px rgba(0,0,0,.06); color-scheme:light;
+  font:14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; margin:0; height:100vh; overflow:hidden;
+  display:grid; grid-template-columns:4.5rem minmax(0,1fr); grid-template-rows:auto auto auto minmax(0,1fr);
+  grid-template-areas:"header header" "rail ribbon" "rail message" "rail main";
+}
+html[data-theme=dark] body.outlook {
+  --bg:#141414; --panel:#1f1f1f; --text:#e8e8e8; --muted:#a8a8a8; --line:#333; --accent:#62abf5; --fill:#115ea3; --fill-hover:#0f6cbd;
+  --suite:#1f1f1f; --suite-text:#fff; --search:#2e2e2e; --select:#0c3b5e; --hover:#2b2b2b; --field:#292929; --field-line:#4a4a4a;
+  --danger:#ff99a4; --warn:#f2c661; --ok:#6ccb5f; --shadow:0 1px 3px rgba(0,0,0,.5); color-scheme:dark;
+}
+.outlook svg { width:1.15rem; height:1.15rem; flex:none; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.outlook :focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+
+/* suite header */
+.outlook header { grid-area:header; background:var(--suite); color:var(--suite-text); border:0; border-bottom:1px solid var(--line); padding:.45rem 1rem; gap:1rem; flex-wrap:nowrap; }
+.outlook header strong { font-weight:600; font-size:1rem; white-space:nowrap; min-width:14rem; overflow:hidden; text-overflow:ellipsis; }
+.outlook #search { flex:1; display:flex; justify-content:center; }
+.outlook #search form { display:flex; width:100%; max-width:34rem; background:var(--search); border-radius:6px; overflow:hidden; }
+.outlook #search input { flex:1; min-width:0; max-width:none; margin:0; border:0; background:transparent; color:var(--text); }
+.outlook #search button { color:var(--accent); border-radius:0; }
+.outlook #tools { display:flex; gap:.15rem; }
+.outlook #tools button { color:var(--suite-text); }
+.outlook #tools button:hover { background:color-mix(in srgb, var(--suite-text) 16%, transparent); }
+
+/* controls */
+.outlook button, .outlook a.button { display:inline-flex; align-items:center; gap:.4rem; border-radius:4px; border:1px solid transparent; background:transparent; color:var(--text); padding:.35rem .7rem; }
+.outlook button:hover, .outlook a.button:hover { background:var(--hover); }
+.outlook button.primary { background:var(--fill); border-color:var(--fill); color:var(--fill-text, #fff); font-weight:600; }
+.outlook button.primary:hover { background:var(--fill-hover); }
+.outlook button.danger { color:var(--danger); border-color:var(--danger); }
+.outlook button.link { color:var(--accent); }
+.outlook button:disabled { opacity:.38; cursor:default; background:transparent; }
+.outlook input, .outlook textarea, .outlook select { background:var(--field); color:var(--text); border:1px solid var(--field-line); border-radius:4px; }
+.outlook .editor { background:var(--field); border-color:var(--field-line); border-radius:4px; }
+
+/* command bar */
+.outlook #ribbon { grid-area:ribbon; display:flex; flex-wrap:wrap; align-items:center; gap:.15rem; margin:.5rem .5rem 0 0; padding:.3rem .5rem; background:var(--panel); border-radius:8px; box-shadow:var(--shadow); }
+.outlook #ribbon:empty { display:none; }
+.outlook #ribbon .group { display:flex; flex-wrap:wrap; align-items:center; gap:.1rem; padding-right:.4rem; margin-right:.25rem; border-right:1px solid var(--line); }
+.outlook #ribbon .group:last-child { border-right:0; }
+.outlook #ribbon svg { color:var(--accent); }
+.outlook #ribbon .primary svg { color:var(--fill-text, #fff); }
+.outlook #ribbon select { border-color:transparent; background:var(--panel); }
+.outlook #message { grid-area:message; position:static; margin:.5rem .5rem 0 0; border:1px solid var(--line); border-left:4px solid var(--ok); border-radius:6px; }
+.outlook #message.error { border-left-color:var(--danger); }
+
+/* app rail */
+.outlook nav { grid-area:rail; display:flex; flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:.15rem; padding:.5rem .3rem; background:var(--rail, transparent); }
+.outlook nav button { position:relative; flex-direction:column; gap:.15rem; padding:.45rem 0; font-size:11px; color:var(--rail-text, var(--muted)); border:0; }
+.outlook nav button:hover { background:color-mix(in srgb, var(--rail-text, var(--text)) 14%, transparent); }
+.outlook nav button svg { width:1.35rem; height:1.35rem; }
+.outlook nav button[aria-current] { color:var(--accent); background:var(--panel); box-shadow:var(--shadow); border:0; border-radius:6px; font-weight:600; }
+.outlook nav button[aria-current]::before { content:""; position:absolute; left:0; top:.6rem; bottom:.6rem; width:3px; border-radius:2px; background:var(--accent); }
+
+/* panes */
+.outlook main { grid-area:main; min-height:0; max-width:none; width:100%; margin:0; padding:.5rem .5rem .5rem 0; display:grid; gap:.5rem; grid-template-columns:minmax(11rem,15rem) minmax(16rem,24rem) minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.outlook main > div { min-width:0; min-height:0; overflow:auto; background:var(--panel); border-radius:8px; box-shadow:var(--shadow); }
+.outlook main > .wide { grid-column:2 / -1; padding:.75rem 1rem 1rem; }
+.outlook main > .full { grid-column:1 / -1; padding:1.25rem 1.5rem; max-width:56rem; width:100%; justify-self:center; }
+.outlook main > .folders { padding:.5rem .35rem; }
+.outlook main > .reading { padding:1.25rem 1.5rem; }
+.outlook .folders button { display:block; width:100%; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border:0; padding-top:.3rem; padding-bottom:.3rem; }
+.outlook .folders button.mailbox { font-weight:600; margin-top:.4rem; padding-left:.5rem; }
+.outlook .folders button[aria-current] { background:var(--select); font-weight:600; }
+.outlook .folders b { color:var(--accent); margin-left:.45rem; font-size:12px; }
+.outlook .folders small { display:block; padding:0 1.6rem; color:var(--muted); }
+
+/* lists */
+.outlook .list h3 { margin:0; padding:.55rem .9rem .25rem; font-size:12px; font-weight:600; color:var(--muted); }
+.outlook .list .filter { padding:.6rem .6rem .5rem; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--panel); z-index:1; }
+.outlook .list .filter form input { max-width:none; width:100%; margin:0; }
+.outlook .item { display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:.65rem; align-items:center; width:100%; text-align:left; padding:.5rem .75rem .5rem .6rem; border:0; border-left:3px solid transparent; border-bottom:1px solid var(--line); border-radius:0; }
+.outlook .item span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; }
+.outlook .item .avatar { grid-row:1 / span 2; grid-column:1; }
+.outlook .item .preview { grid-column:2; color:var(--muted); font-size:12px; opacity:.85; }
+.outlook .item .side.date { white-space:nowrap; }
+.outlook .item .who { grid-column:2; }
+.outlook .item .what, .outlook .item .sub { grid-column:2; color:var(--muted); font-size:13px; }
+.outlook .item .side { grid-column:3; color:var(--muted); font-size:12px; text-align:right; }
+.outlook .item.unread { border-left-color:var(--accent); }
+.outlook .item.unread .who { font-weight:700; }
+.outlook .item.unread .what { color:var(--accent); font-weight:600; }
+.outlook .item[aria-current] { background:var(--select); }
+.outlook .avatar { display:inline-flex; align-items:center; justify-content:center; width:2.1rem; height:2.1rem; border-radius:50%; color:#fff; font-size:12px; font-weight:600; flex:none; }
+.outlook .av0 { background:#0f6cbd; } .outlook .av1 { background:#8764b8; } .outlook .av2 { background:#038387; }
+.outlook .av3 { background:#ca5010; } .outlook .av4 { background:#498205; } .outlook .av5 { background:#c239b3; }
+.outlook .pad { padding:.9rem; }
+.outlook .empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.6rem; height:100%; color:var(--muted); }
+.outlook .empty svg { width:3.5rem; height:3.5rem; stroke-width:1; opacity:.6; }
+
+/* reading pane */
+.outlook .reading h2 { font-size:1.3rem; font-weight:600; margin-bottom:.9rem; }
+.outlook .from { display:flex; gap:.75rem; align-items:flex-start; border-bottom:1px solid var(--line); padding-bottom:.8rem; }
+.outlook .from div { min-width:0; overflow-wrap:anywhere; }
+.outlook .from .muted { font-size:12px; }
+.outlook .reading pre.mail, .outlook .reading textarea { font:14px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+.outlook .reading input:not([type=checkbox]), .outlook .reading textarea { max-width:100%; }
+
+/* settings, sign-in and shared pieces */
+.outlook section { background:transparent; border:0; border-radius:0; padding:0; margin-bottom:1.5rem; }
+.outlook main > .full section { border-bottom:1px solid var(--line); padding-bottom:1.25rem; }
+.outlook h2 { font-weight:600; }
+.outlook .month { gap:0; border-top:1px solid var(--line); border-left:1px solid var(--line); }
+.outlook .month > b { padding:.3rem .5rem; font-size:12px; color:var(--muted); border-right:1px solid var(--line); border-bottom:1px solid var(--line); }
+.outlook .month .day { min-height:6.5rem; border:0; border-right:1px solid var(--line); border-bottom:1px solid var(--line); border-radius:0; }
+.outlook .month .day.empty { background:var(--bg); }
+.outlook .month .day.today { box-shadow:inset 0 3px 0 var(--accent); }
+.outlook .month .event { display:block; background:var(--select); border:0; border-left:3px solid var(--accent); border-radius:3px; }
+
+.outlook.signed-out { grid-template-columns:1fr; grid-template-areas:"header" "header" "message" "main"; grid-template-rows:auto 0 auto minmax(0,1fr); }
+.outlook.signed-out header #search, .outlook.signed-out header #tools { visibility:hidden; }
+.outlook.signed-out nav, .outlook.signed-out #ribbon { display:none; }
+.outlook.signed-out #message { justify-self:center; width:min(28rem, 100% - 2rem); margin:1rem 0 0; }
+.outlook.signed-out main { display:block; overflow:auto; max-width:28rem; justify-self:center; margin:1.5rem auto; padding:1.75rem; height:max-content; max-height:calc(100% - 3rem); background:var(--panel); border-radius:10px; box-shadow:var(--shadow); }
+.outlook.signed-out main section { margin:0; }
+
+@media (max-width:52rem) {
+  body.outlook:not(.signed-out) { display:flex; flex-direction:column; height:auto; min-height:100vh; overflow:visible; }
+  .outlook header { flex-wrap:wrap; }
+  .outlook header strong { min-width:0; }
+  .outlook #ribbon, .outlook #message { margin:.5rem .5rem 0; }
+  .outlook main { display:flex; flex-direction:column; flex:1; padding:.5rem; }
+  .outlook main > .folders { max-height:14rem; }
+  .outlook main > .list { max-height:22rem; }
+  .outlook nav { order:9; position:sticky; bottom:0; flex-direction:row; justify-content:space-around; background:var(--rail, var(--panel)); border-top:1px solid var(--line); }
+  .outlook nav button { min-width:3.5rem; }
+  .outlook nav button[aria-current] { box-shadow:none; }
+}
+
+/* reading pane at the bottom or off, and draggable edges */
+.outlook main { position:relative; grid-template-columns:var(--folders, minmax(11rem,15rem)) var(--list, minmax(16rem,24rem)) minmax(0,1fr); }
+.outlook main[data-pane=bottom] { grid-template-columns:var(--folders, minmax(11rem,15rem)) minmax(0,1fr); grid-template-rows:var(--top, 45%) minmax(0,1fr); }
+.outlook main[data-pane=bottom] > .folders { grid-row:1 / -1; }
+.outlook main[data-pane=bottom] > .list, .outlook main[data-pane=bottom] > .reading { grid-column:2; }
+.outlook main[data-pane=bottom] > .wide, .outlook main[data-pane=bottom] > .full { grid-row:1 / -1; }
+.outlook main[data-pane=off] { grid-template-columns:var(--folders, minmax(11rem,15rem)) minmax(0,1fr); }
+.outlook main[data-pane=off] > .list, .outlook main[data-pane=off] > .reading { grid-column:2; grid-row:1; }
+.outlook main[data-pane=off] > .reading { display:none; }
+.outlook main[data-pane=off].reading-open > .reading { display:block; }
+.outlook main[data-pane=off].reading-open > .list { display:none; }
+.outlook .splitter { position:absolute; width:.5rem; cursor:col-resize; touch-action:none; z-index:5; }
+.outlook .splitter.across { height:.5rem; width:auto; cursor:row-resize; }
+.outlook .splitter:hover { background:var(--accent); opacity:.35; border-radius:3px; }
+.outlook .back { margin-bottom:.6rem; }
+
+/* selecting, conversations and dragging */
+.outlook .row { display:flex; align-items:stretch; border-bottom:1px solid var(--line); }
+.outlook .row > input { margin:0 0 0 .55rem; align-self:center; flex:none; }
+.outlook .row > .item { flex:1; min-width:0; border-bottom:0; }
+.outlook .row.child { padding-left:1.4rem; }
+.outlook .row.checked { background:var(--select); }
+.outlook .row > .count { font-size:12px; color:var(--muted); border-radius:0; flex:none; }
+.outlook .filter-row { display:flex; gap:.5rem; align-items:center; }
+.outlook .filter-row form { flex:1; min-width:0; }
+.outlook .filter-row > input { margin:0; flex:none; }
+.outlook .bulk { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem; margin-top:.4rem; }
+.outlook .folders button.over { outline:2px dashed var(--accent); outline-offset:-2px; }
+.outlook button[aria-pressed=true] { background:var(--select); }
+body.compact .item { padding-top:.25rem; padding-bottom:.25rem; grid-template-columns:minmax(5rem,9rem) auto minmax(0,1fr) auto; }
+body.compact.outlook .item .avatar { display:none; }
+body.compact.outlook .item .who { grid-column:1; }
+body.compact.outlook .item .what { grid-column:3; }
+body.compact.outlook .item .side { grid-column:4; }
+body.compact.outlook .item > .side:nth-of-type(3) { grid-column:2; }
+body.compact.outlook .item .preview { display:none; }
+
+/* the corner panel and separate window */
+#dock { position:fixed; right:1rem; bottom:0; z-index:30; width:min(34rem, 100% - 2rem); max-height:min(42rem, 100vh - 4rem); display:flex; flex-direction:column;
+  background:var(--panel); border:1px solid var(--line); border-bottom:0; border-radius:10px 10px 0 0; box-shadow:0 8px 30px rgba(0,0,0,.35); }
+#dock .dock-head { display:flex; align-items:center; gap:.15rem; padding:.3rem .4rem .3rem .8rem; border-bottom:1px solid var(--line); background:var(--select); border-radius:10px 10px 0 0; }
+#dock .dock-head strong { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#dock > article { overflow:auto; padding:.75rem; }
+#dock.minimised > article { display:none; }
+.outlook .compose-tools { display:flex; justify-content:flex-end; gap:.3rem; }
+#compose-window { position:fixed; inset:0; z-index:40; display:flex; align-items:flex-start; justify-content:center; padding:4vh 1rem; overflow:auto; background:rgba(0,0,0,.5); }
+#compose-window .compose-tools { margin-right:2.5rem; }
+dialog.ask { width:min(24rem, 100% - 2rem); padding:1.25rem 1.5rem; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 48px rgba(0,0,0,.4); }
+dialog.ask::backdrop { background:rgba(0,0,0,.5); }
+dialog.ask label { display:block; margin-bottom:.8rem; }
+dialog.ask label > input, dialog.ask label > select { display:block; width:100%; margin-top:.25rem; }
+.outlook #compose-window input:not([type=checkbox]):not([type=color]):not([type=file]) { width:100%; max-width:100%; }
+body.outlook.popup { display:block; height:auto; min-height:100vh; overflow:auto; }
+.outlook.popup header, .outlook.popup nav, .outlook.popup #ribbon { display:none; }
+.outlook.popup main { display:block; padding:.75rem; }
+.outlook.popup #message { margin:.5rem .75rem 0; }
+
+/* undo bar, menu, held mail and pictures */
+#toasts { position:fixed; left:50%; transform:translateX(-50%); bottom:1.2rem; z-index:50; display:flex; flex-direction:column; gap:.4rem; }
+.outlook .toast { display:flex; align-items:center; gap:.6rem; padding:.5rem .6rem .5rem 1rem; background:var(--panel); border:1px solid var(--accent); border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,.35); white-space:nowrap; }
+/* A window over the page: managing a mailbox. */
+.outlook main > .list.whole-width { grid-column:2 / -1; }
+.outlook main > .modal-back { position:fixed; inset:0; z-index:40; display:flex; align-items:flex-start; justify-content:center; padding:4vh 1rem; overflow:auto; background:rgba(0,0,0,.5); border-radius:0; box-shadow:none; }
+.outlook .modal { position:relative; width:min(62rem, 100%); margin:auto; padding:1.25rem 1.5rem; background:var(--panel); border-radius:10px; box-shadow:0 12px 48px rgba(0,0,0,.4); }
+.outlook .modal > h2 { margin-right:2.5rem; }
+.outlook .modal-close { position:absolute; top:.6rem; right:.6rem; border:0; font-size:1.5rem; line-height:1; padding:.2rem .6rem; }
+.outlook:has(.modal-back) #message { position:fixed; top:.5rem; left:50%; transform:translateX(-50%); z-index:45; margin:0; box-shadow:0 4px 20px rgba(0,0,0,.3); }
+.modal .contact form { display:grid; grid-template-columns:repeat(auto-fill, minmax(15rem, 1fr)); gap:0 1.25rem; }
+.modal .contact form > .actions { grid-column:1 / -1; }
+.outlook .filter-row .star { border:0; padding:.2rem .45rem; font-size:1.1rem; color:var(--accent); }
+.outlook .folders h3 { margin:0; padding:.3rem .5rem; font-size:12px; color:var(--muted); }
+.filter-row.arrange select { flex:1; margin:.35rem 0 0; }
+/* Printing a message: only the copy made for it. */
+#print { display:none; }
+@media print {
+  body:has(#print) > * { display:none !important; }
+  body:has(#print) > #print { display:block !important; color:#000; background:#fff; }
+  html:has(#print), body:has(#print) { display:block; height:auto; overflow:visible; background:#fff; color:#000; }
+}
+header .logo { max-height:1.9rem; max-width:9rem; }
+.logo-preview { display:block; max-height:4rem; max-width:16rem; margin-bottom:.75rem; }
+.detail-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(14rem, 1fr)); gap:0 1.25rem; }
+fieldset.ticks { display:flex; flex-wrap:wrap; gap:0 1.25rem; grid-column:1 / -1; }
+.detail-grid input:disabled { opacity:.55; cursor:not-allowed; }
+.signature-preview:not(:empty) { margin:.5rem 0; padding:.75rem 1rem; border:1px dashed var(--line); border-radius:6px; }
+
+.outlook .menu { position:fixed; z-index:60; display:flex; flex-direction:column; min-width:12rem; max-height:70vh; overflow:auto; padding:.3rem; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,.35); }
+.outlook .menu button { justify-content:flex-start; border:0; flex:none; }
+.outlook .held { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin-bottom:.8rem; padding:.5rem .8rem; border:1px solid var(--line); border-left:4px solid var(--warn); border-radius:6px; }
+.outlook .attachment { display:inline-flex; gap:.15rem; }
+.outlook .overlay { position:fixed; inset:0; z-index:70; display:flex; align-items:center; justify-content:center; padding:1rem; background:rgba(0,0,0,.75); }
+.outlook .overlay figure { margin:0; max-width:100%; max-height:100%; display:flex; flex-direction:column; align-items:center; gap:.5rem; color:#fff; }
+.outlook .overlay img { max-width:100%; max-height:calc(100vh - 6rem); background:#fff; }
+
+@media (max-width:52rem) {
+  .outlook .splitter { display:none; }
+  .outlook main[data-pane=off] > .reading { display:none; }
+}
+.outlook .timegrid .hours.today { background-color:var(--hover); }
+.outlook .timegrid .event, .outlook .timehead .event { background:var(--select); color:inherit; border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:3px; }
+#notes { position:fixed; left:5rem; bottom:1rem; z-index:65; display:flex; flex-direction:column; gap:.5rem; max-width:20rem; max-height:70vh; overflow:auto; }
+#notes .note { background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,.3); padding:.7rem .9rem; }
+#notes .note p { margin:.3rem 0 .6rem; }
+.outlook .freebusy ul { padding-left:1.1rem; margin:.3rem 0; }
+
+/* Colour categories. */
+.tag { display:inline-block; width:.65rem; height:.65rem; border-radius:50%; margin-right:.2rem; }
+.tag.cat-red { background:#d13438; } .tag.cat-orange { background:#f7630c; } .tag.cat-yellow { background:#eaa300; }
+.tag.cat-green { background:#13a10e; } .tag.cat-blue { background:#2b88d8; } .tag.cat-purple { background:#8764b8; }
+button.cat-red { border-left:4px solid #d13438; } button.cat-orange { border-left:4px solid #f7630c; }
+button.cat-yellow { border-left:4px solid #eaa300; } button.cat-green { border-left:4px solid #13a10e; }
+button.cat-blue { border-left:4px solid #2b88d8; } button.cat-purple { border-left:4px solid #8764b8; }
+
+/* ---- shared finish, in whichever style's colours ---- */
+.outlook { scrollbar-width:thin; scrollbar-color:var(--field-line) transparent; }
+.outlook button, .outlook a.button, .outlook .item { transition:background-color .12s, border-color .12s; }
+
+/* the command bar is one row; "More" holds the rest */
+.outlook #ribbon { flex-wrap:nowrap; overflow:hidden; min-width:0; }
+.outlook #ribbon .group { flex-wrap:nowrap; flex:none; }
+.outlook #ribbon button, .outlook #ribbon select { white-space:nowrap; flex:none; }
+.outlook #ribbon .overflowed { display:none; }
+.outlook #ribbon > .more { margin-left:auto; flex:none; }
+
+/* buttons among the content look like buttons */
+.outlook main :is(.actions > button, .actions > a.button, td button, details > button):not(.primary, .link, .danger),
+.outlook.signed-out main :is(button, a.button):not(.primary, .link),
+#compose-window .actions > button:not(.primary) { border-color:var(--field-line); background:var(--panel); }
+.outlook main :is(.actions > button, td button):not(.primary, .link):hover { background:var(--hover); }
+
+/* wide pages: cards on the page's own background */
+.outlook main > .full, .outlook.admin main > .wide { background:var(--bg); box-shadow:none; }
+html[data-look] .outlook main > .full, html[data-look] .outlook.admin main > .wide { background:var(--bg); }
+.outlook main > .full { max-width:64rem; padding:1rem 1.25rem 2rem; }
+.outlook main > .full section, .outlook.admin main > .wide section, .outlook.admin main > .wide > section:last-child {
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius, 8px); padding:1.1rem 1.25rem; margin-bottom:.9rem; }
+.outlook main > .full section section, .outlook.admin main > .wide section section { border:0; padding:0; margin-bottom:.9rem; }
+.outlook.admin main > .wide .grid section { padding:.9rem 1rem; margin:0; }
+.outlook .tabs { margin-bottom:.9rem; }
+.outlook .tabs button { padding:.5rem .8rem; }
+
+/* forms in columns, their boxes lined up */
+.outlook :is(.full section, .modal section) form { display:grid; grid-template-columns:repeat(auto-fill, minmax(16rem,1fr)); gap:0 1.25rem; align-content:start; }
+.outlook :is(.full section, .modal section) form > :is(.actions, fieldset, p, div, h2, h3, details, table) { grid-column:1 / -1; }
+.outlook :is(.full section, .modal section) form > label:has(textarea, input[type=file]) { grid-column:1 / -1; }
+.outlook :is(.full section, .modal section) form > label:not(.check) { display:flex; flex-direction:column; }
+.outlook :is(.full section, .modal section) form > label.check { align-self:end; }
+.outlook :is(.full section, .modal section) form > label:not(.check) > :is(input, select, textarea) { margin-top:auto; max-width:none; }
+.outlook section label > :is(input:not([type=checkbox], [type=color]), select) { min-height:2.25rem; }
+
+/* tables and figures */
+.outlook th { font-size:12px; font-weight:600; color:var(--muted); }
+.outlook td { vertical-align:middle; }
+.outlook tbody tr:hover > td { background:var(--hover); }
+.outlook .grid section { border-radius:var(--radius, 8px); }
+.outlook .grid b button { padding:0; border:0; font:inherit; }
+
+/* calendar: the views as one switch */
+.outlook .calendar-views { gap:0; margin-top:0; }
+.outlook .calendar-views button { border:1px solid var(--field-line); border-radius:0; margin-left:-1px; }
+.outlook .calendar-views button:first-child { border-radius:var(--radius, 6px) 0 0 var(--radius, 6px); margin-left:0; }
+.outlook .calendar-views button:last-child { border-radius:0 var(--radius, 6px) var(--radius, 6px) 0; }
+.outlook button.primary[aria-pressed=true] { background:var(--fill); color:var(--fill-text, #fff); }
+
+/* writing: addresses on their own lines, label beside the box */
+.compose-form > label:not(.check), .compose-form > .address > label { display:grid; grid-template-columns:5.5rem minmax(0,1fr); align-items:center; column-gap:.6rem; margin-bottom:.4rem; }
+.compose-form > label:not(.check) > :is(input, select), .compose-form > .address > label > input { grid-column:2; grid-row:1; margin:0; max-width:none; }
+.compose-form > label > small, .compose-form > .address > label > small { grid-column:2; grid-row:2; }
+.compose-options { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1.5rem; margin:0 0 .6rem 6.1rem; }
+.compose-options label { margin:0; }
+.compose-options label:not(.check) { display:flex; align-items:center; gap:.5rem; }
+.compose-options label:not(.check) > select { display:inline-block; width:auto; margin:0; }
+.compose-form > .actions { position:sticky; bottom:0; z-index:4; background:var(--panel); border-top:1px solid var(--line); padding:.6rem 0; margin:0; }
+.compose-body .toolbar button, .compose-body .toolbar select, .compose-body .toolbar input[type=color], .compose-body.compose-body > button { border-color:var(--field-line); }
+
+@media (max-width:52rem) {
+  .outlook header #search { flex-basis:100%; order:3; }
+  .outlook nav { z-index:5; }
+  .compose-options { margin-left:0; }
+  .compose-form > label:not(.check), .compose-form > .address > label { grid-template-columns:4rem minmax(0,1fr); }
+}
+
+/* help sits under its box, so the label stays with the box and the boxes in a row line up */
+.outlook :is(.full section, .modal section) form label:not(.check):has(> small),
+.outlook.admin main form section label:not(.check):has(> small) { display:flex; flex-direction:column; }
+.outlook :is(.full section, .modal section, main form section) label:not(.check) > small { order:2; margin-top:.25rem; }
+.outlook :is(.full section, .modal section) form > label:not(.check) > :is(input, select, textarea),
+.outlook.admin main form section label:not(.check) > :is(input:not([type=checkbox]), select, textarea) { margin-top:.2rem; }
+
+/* administration: the Home page's control panel of icons */
+.outlook.admin main > .home { grid-column:1 / -1; }
+.outlook.admin main > .home > * { max-width:76rem; margin-left:auto; margin-right:auto; }
+.outlook.admin input.tile-find { display:block; width:100%; max-width:76rem; margin:0 auto 1rem; min-height:2.5rem; padding:0 .8rem; }
+.outlook.admin .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(13.5rem,1fr)); gap:.35rem; }
+.outlook.admin .tile-group h2 { display:flex; align-items:center; gap:.5rem; }
+.outlook.admin .tile-group h2 svg { color:var(--accent); }
+.outlook.admin button.tile { display:flex; align-items:center; gap:.75rem; text-align:left; padding:.65rem .7rem; border-radius:8px; }
+.outlook.admin button.tile:hover { border-color:var(--line); }
+.outlook.admin .tile svg { padding:.42rem; border-radius:8px; color:var(--accent); background:var(--select); box-sizing:content-box; stroke-width:1.5; width:1.6rem; height:1.6rem; }
+.outlook.admin .tile span { display:flex; flex-direction:column; min-width:0; }
+.outlook.admin .tile b { font-weight:600; }
+.outlook.admin .tile small { color:var(--muted); line-height:1.3; }
+.outlook .tile[hidden], .outlook .tile-group[hidden] { display:none; }
+.outlook.admin .folders button { display:flex; align-items:center; gap:.55rem; }
+.outlook.admin .permissions > div { margin-bottom:.45rem; }
+.outlook.admin .permissions > div > p { margin:.1rem 0 0 1.6rem; font-size:12px; }

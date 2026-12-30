@@ -1,0 +1,95 @@
+// Copy to rjlp-mail-server.json and edit. Relative paths are relative to this file.
+{
+  "Hostname": "mail.example.com",          // public DNS name of this server
+  "Domains": [ "example.com" ],            // domains delivered locally
+  "DataDirectory": "data",
+  "MaxMessageBytes": 26214400,
+
+  "Http": {
+    "HttpsPort": 443,                      // ActiveSync and Autodiscover; 0 disables
+    "HttpPort": 0,                         // only behind a TLS reverse proxy,
+    "AllowInsecureAuth": false             // together with this set to true
+  },
+  "Smtp": {
+    "Port": 25,                            // inbound mail from other servers
+    "SubmissionPort": 587                  // authenticated sending with STARTTLS
+  },
+  "Imap": {                                // for mail programs without ActiveSync; password only
+    "Port": 143,                           // STARTTLS; 0 disables
+    "TlsPort": 993                         // TLS from the start; 0 disables
+  },
+  "Webmail": {
+    "Enabled": true,                       // at https://<hostname>/mail, two-factor sign-in required
+    "SetupChances": 5                      // unfinished two-factor setups before an administrator reset
+  },
+  "Filtering": {
+    "SenderChecks": "Mark",                // SPF, DKIM, DMARC: "Off", "Mark" (header only) or "Enforce"
+    "SpamScannerUrl": "",                  // http://127.0.0.1:7832 once the spamscanner module is installed
+    "RecoverableDays": 14,                 // how long deleted items can be restored; 0 = off
+    "QuotaWarningPercent": 90,
+    "EmptyDeletedDays": 0,                 // delete what has been in Deleted Items this long; 0 keeps it
+    "EmptyJunkDays": 0
+  },
+  "Links": {                               // webmail sends large files as download links
+    "Enabled": true,
+    "OverMb": 15,                          // attach up to this size, link above it
+    "MaxMb": 500,
+    "Days": 14,                            // how long a link works
+    "TotalMb": 2048                        // most one mailbox may have shared at a time
+  },
+  "Ldap": {                                // check passwords against Active Directory or LDAP
+    "Enabled": false,                      // then tick the box on each mailbox that should use it
+    "Server": "",
+    "Port": 636,
+    "Tls": true,
+    "BindName": "{email}",                 // or "uid={user},ou=people,dc=example,dc=com"
+    "CertificateFile": ""                  // only for a private certificate authority
+  },
+  "Eas": {
+    "Version16": false                     // also offer ActiveSync 16.0/16.1; test with your phones first
+  },
+  "Tls": {
+    // PFX file (with Password), or PEM certificate chain plus KeyFile.
+    // Left empty, a self-signed certificate is generated: fine for testing, rejected by most phones.
+    "CertificateFile": "",
+    "KeyFile": "",
+    "Password": ""
+  },
+  "Acme": {
+    // Free certificates from Let's Encrypt, renewed automatically. Easiest to set up on the Certificate page.
+    "Enabled": false,
+    "AgreeToTerms": false,                 // read https://letsencrypt.org/repository/ first
+    "Email": "",                           // for expiry warnings
+    "Names": [],                           // empty = Hostname and autodiscover.<domain>
+    "HttpPort": 80                         // must be reachable from the Internet as port 80
+  },
+  "Outbound": {
+    "SmartHost": "",                       // e.g. your provider's relay; empty = deliver directly via MX
+    "SmartHostPort": 587,
+    "SmartHostUser": "",
+    "SmartHostPassword": "",
+    "DkimSelector": "",                    // e.g. "mail", publishing the key at mail._domainkey.example.com
+    "DkimKeyFile": ""                      // PEM private key
+  },
+  "Admin": {
+    "Address": "127.0.0.1",                // web administration; loopback only by default
+    "Port": 8443                           // 0 disables
+  },
+  "Security": {
+    "RequireProvisioning": true,           // needed for remote wipe
+    "RequireDevicePassword": false,
+    "MaxAuthFailures": 10,
+    "LockoutMinutes": 15
+  },
+  "Backup": {
+    // Easiest to set up on the Backups page.
+    "Directory": "",                       // empty = "backups" in the data directory
+    "Configuration": true,
+    "Mailboxes": true,                     // mail, contacts, calendars, accounts, groups and sharing
+    "System": true,                        // certificates and keys
+    "Passphrase": "",                      // encrypts backups; keep a copy elsewhere
+    "Full": { "Enabled": false, "Days": [ "Sunday" ], "Time": "02:00" },
+    "Differential": { "Enabled": false, "Days": [ "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" ], "Time": "02:00" },
+    "KeepFull": 4                          // older full backups and their differentials are deleted
+  }
+}

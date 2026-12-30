@@ -1,0 +1,71 @@
+# Pushing a tag such as v1.0.0 builds the packages, starts the Linux one to make sure it answers, and publishes them.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 9.0.x
+      - name: Build packages
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist staging
+          for rid in win-x64 linux-x64 linux-arm64; do
+            name="rjlp-mail-server-$version-$rid"
+            root="staging/$name"
+            dotnet publish src/RJLP.MailServer -c Release -r "$rid" --self-contained -p:Version="$version" -o "$root/app"
+            mkdir -p "$root/deploy/modules"
+            cp rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt "$root/"
+            if [ "$rid" = win-x64 ]; then
+              cp deploy/install-windows.ps1 deploy/upgrade-helper-windows.ps1 deploy/migrate-from-activesync.ps1 "$root/deploy/"
+              cp deploy/modules/*.ps1 "$root/deploy/modules/"
+              (cd staging && zip -qr "../dist/$name.zip" "$name")
+            else
+              cp deploy/install-linux.sh deploy/rjlp-mail-server.service deploy/upgrade-helper-linux.sh deploy/migrate-from-activesync.sh "$root/deploy/"
+              cp deploy/modules/*.sh "$root/deploy/modules/"
+              chmod +x "$root/deploy/"*.sh "$root/deploy/modules/"*.sh "$root/app/rjlp-mail-server"
+              tar -czf "dist/$name.tar.gz" -C staging "$name"
+            fi
+          done
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Check that the server starts
+        run: |
+          set -euo pipefail
+          app="staging/rjlp-mail-server-${GITHUB_REF_NAME#v}-linux-x64/app/rjlp-mail-server"
+          mkdir check
+          echo '{"Hostname":"localhost","Domains":["example.com"],"Http":{"HttpsPort":8444},"Smtp":{"Port":8025,"SubmissionPort":8587},"Imap":{"Port":8143,"TlsPort":8993}}' > check/config.json
+          "$app" --config check/config.json serve > check/server.log 2>&1 &
+          for attempt in $(seq 30); do
+            "$app" --config check/config.json health && exit 0
+            sleep 1
+          done
+          cat check/server.log
+          exit 1
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          | System | File |
+          |---|---|
+          | Windows 10 / Server 2019 or newer | `...-win-x64.zip` |
+          | Linux (x64) | `...-linux-x64.tar.gz` |
+          | Linux (ARM64) | `...-linux-arm64.tar.gz` |
+
+          Unpack, then run `deploy\install-windows.ps1` (elevated PowerShell) or `sudo deploy/install-linux.sh`.
+          Coming from ActiveSync-Server, run `deploy/migrate-from-activesync` instead. See TECHNICAL.md.
+          `SHA256SUMS` lists the checksums.
+          NOTES
+          flags=()
+          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "RJLP-Mail Server ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md "${flags[@]}"

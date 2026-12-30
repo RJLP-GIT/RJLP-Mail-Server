@@ -1,0 +1,14 @@
+{
+  "name": "RJLP-Mail Server",
+  "short_name": "RJLP-Mail",
+  "id": "/mail",
+  "start_url": "/mail?app=1",
+  "scope": "/mail",
+  "display": "standalone",
+  "background_color": "#0f6cbd",
+  "theme_color": "#0f6cbd",
+  "icons": [
+    { "src": "/mail/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/mail/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
