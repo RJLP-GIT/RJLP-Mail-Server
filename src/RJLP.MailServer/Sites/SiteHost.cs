@@ -82,8 +82,6 @@ public sealed class SiteHost(ServerOptions main, Func<ServerOptions, IServicePro
         options.Tls.CertificateFile = Own(options.Tls.CertificateFile);
         options.Tls.KeyFile = Own(options.Tls.KeyFile);
         options.Outbound.DkimKeyFile = Own(options.Outbound.DkimKeyFile);
-        options.Backup.Directory = "";
-        if (!Elsewhere(options.Backup.CopyTo)) options.Backup.CopyTo = "";
         options.Acme.TrustedRootFile = "";
         return options;
     }
@@ -114,21 +112,6 @@ public sealed class SiteHost(ServerOptions main, Func<ServerOptions, IServicePro
             ConfigFile.Save(settings, new ServerOptions { Hostname = entry.Hostname, Domains = [entry.Domain], DataDirectory = "." });
         }
         return LoadOptions(main, entry);
-    }
-
-    /// <summary>
-    /// Whether a site may send backup copies there: nowhere at all, or a share on another computer. A folder on this
-    /// server could be one holding another site's files.
-    /// </summary>
-    public static bool Elsewhere(string copyTo)
-    {
-        if (copyTo.Length == 0) return true;
-        var parts = copyTo.Replace('/', '\\').Split('\\');
-        if (parts.Length < 4 || parts[0].Length > 0 || parts[1].Length > 0) return false;
-        var host = parts[2];
-        return host is not ("" or "." or "?") && !host.Equals("localhost", StringComparison.OrdinalIgnoreCase) &&
-               !host.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) && !host.StartsWith("127.", StringComparison.Ordinal) &&
-               host is not ("::1" or "0--1.ipv6-literal.net");
     }
 
     private static bool Inside(string folder, string path) =>
@@ -276,6 +259,27 @@ public sealed class SiteHost(ServerOptions main, Func<ServerOptions, IServicePro
             }
             _sites = [.. _sites, site];
             return site;
+        }
+        finally { _changing.Release(); }
+    }
+
+    /// <summary>The name shown for the first site; empty until one is given.</summary>
+    public string FirstName => Main.Get<Storage.MailStore>().GetMeta("site.name") ?? "";
+
+    /// <summary>Gives a site another name. Only the label changes; "main" is the first site.</summary>
+    public async Task RenameAsync(string id, string name)
+    {
+        await _changing.WaitAsync();
+        try
+        {
+            var first = id == SiteDatabase.FirstSite;
+            var entries = Registry(main);
+            if (!first && entries.All(e => e.Id != id)) throw new ArgumentException("No such site.");
+            if (name.Length is 0 or > 60 || name.Any(char.IsControl)) throw new ArgumentException("Enter a name of up to 60 characters.");
+            var others = entries.Where(e => e.Id != id).Select(e => e.Name).Append(first ? "" : FirstName);
+            if (others.Contains(name, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("Another site already has that name.");
+            if (first) Main.Get<Storage.MailStore>().SetMeta("site.name", name);
+            else Save(entries.Select(e => e.Id == id ? e with { Name = name } : e).ToList());
         }
         finally { _changing.Release(); }
     }

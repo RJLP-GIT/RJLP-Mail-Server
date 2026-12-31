@@ -18,6 +18,20 @@ public static class MailboxExport
     public static void Write(MailStore store, User user, Stream output)
     {
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+        Write(zip, store, user, "", null, null);
+    }
+
+    /// <summary>Adds one mailbox, or part of it, to an archive.</summary>
+    /// <param name="zip">The archive being written.</param>
+    /// <param name="store">The mail database.</param>
+    /// <param name="user">The mailbox.</param>
+    /// <param name="prefix">Put before every name, such as the mailbox's address and a slash.</param>
+    /// <param name="wanted">For each folder, which of its messages or items to take, or null to leave it out.
+    /// With no filter at all the whole mailbox is written.</param>
+    /// <param name="problems">When given, what cannot be read (in a damaged database) is noted here and passed over.</param>
+    internal static void Write(ZipArchive zip, MailStore store, User user, string prefix,
+        Func<Folder, Func<long, bool>?>? wanted, List<string>? problems)
+    {
         var folders = store.Folders(user.Id);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -27,60 +41,81 @@ public static class MailboxExport
 
         void Add(string name, byte[] content)
         {
-            var unique = name;
+            var unique = prefix + name;
             for (var n = 2; !used.Add(unique); n++)
-                unique = Path.ChangeExtension(name, null) + $" ({n})" + Path.GetExtension(name);
+                unique = prefix + Path.ChangeExtension(name, null) + $" ({n})" + Path.GetExtension(name);
             using var stream = zip.CreateEntry(unique).Open();
             stream.Write(content);
         }
 
+        void Attempt(string what, Action work)
+        {
+            if (problems is null) { work(); return; }
+            try { work(); }
+            catch (Exception e) when (e is not (IOException or OperationCanceledException)) { problems.Add($"{prefix}{what}: {e.Message}"); }
+        }
+
         // Under a legal hold, what was deleted is part of the mailbox too.
-        foreach (var held in store.HeldMail(user.Id))
-            Add($"Recoverable Items/{Clean(held.Folder)}/{Clean(held.Title)} [{held.Id}].eml", held.Raw);
+        if (wanted is null)
+            Attempt("Recoverable Items", () =>
+            {
+                foreach (var held in store.HeldMail(user.Id))
+                    Add($"Recoverable Items/{Clean(held.Folder)}/{Clean(held.Title)} [{held.Id}].eml", held.Raw);
+            });
 
         foreach (var folder in folders)
-            switch (FolderType.KindOf(folder.Type))
+        {
+            var take = wanted is null ? _ => true : wanted(folder);
+            if (take is null) continue;
+            Attempt(PathOf(folder), () =>
             {
-                case FolderKind.Mail:
-                    zip.CreateEntry($"Mail/{PathOf(folder)}/");
-                    foreach (var message in store.Messages(user.Id, folder.Id))
-                        if (store.GetRaw(user.Id, message.Id) is { } raw)
-                            Add($"Mail/{PathOf(folder)}/{message.Received:yyyy-MM-dd HHmm} {Clean(message.Subject)} [{message.Id}].eml", raw);
-                    break;
-                case FolderKind.Contacts:
-                    foreach (var item in store.Items(user.Id, folder.Id))
-                    {
-                        var c = PimForms.ReadContact(PimData.Parse(item.Data));
-                        Add($"Contacts/{PathOf(folder)}/{Clean($"{c.FirstName} {c.LastName} {c.Company}")} [{item.Id}].vcf",
-                            Encoding.UTF8.GetBytes(VCard(c)));
-                    }
-                    break;
-                case FolderKind.Calendar:
-                    foreach (var item in store.Items(user.Id, folder.Id))
-                    {
-                        var fields = PimData.Parse(item.Data);
-                        var e = PimForms.ReadEvent(fields);
-                        Add($"Calendars/{PathOf(folder)}/{e.Start:yyyy-MM-dd} {Clean(e.Subject)} [{item.Id}].ics",
-                            Encoding.UTF8.GetBytes(ICalendar(e, $"{user.Id}-{item.Id}")));
-                    }
-                    break;
-                case FolderKind.Tasks:
-                    foreach (var item in store.Items(user.Id, folder.Id))
-                    {
-                        var t = PimForms.ReadTask(PimData.Parse(item.Data));
-                        Add($"Tasks/{PathOf(folder)}/{Clean(t.Subject)} [{item.Id}].ics",
-                            Encoding.UTF8.GetBytes(Todo(t, $"{user.Id}-{item.Id}")));
-                    }
-                    break;
-                case FolderKind.Notes:
-                    foreach (var item in store.Items(user.Id, folder.Id))
-                    {
-                        var n = PimForms.ReadNote(PimData.Parse(item.Data));
-                        Add($"Notes/{PathOf(folder)}/{Clean(n.Subject)} [{item.Id}].txt",
-                            Encoding.UTF8.GetBytes($"{n.Subject}\r\n\r\n{n.Text}"));
-                    }
-                    break;
-            }
+                switch (FolderType.KindOf(folder.Type))
+                {
+                    case FolderKind.Mail:
+                        zip.CreateEntry($"{prefix}Mail/{PathOf(folder)}/");
+                        foreach (var message in store.Messages(user.Id, folder.Id).Where(m => take(m.Id)))
+                            Attempt($"{PathOf(folder)}, message {message.Id}", () =>
+                            {
+                                if (store.GetRaw(user.Id, message.Id) is { } raw)
+                                    Add($"Mail/{PathOf(folder)}/{message.Received:yyyy-MM-dd HHmm} {Clean(message.Subject)} [{message.Id}].eml", raw);
+                            });
+                        break;
+                    case FolderKind.Contacts:
+                        foreach (var item in store.Items(user.Id, folder.Id).Where(i => take(i.Id)))
+                        {
+                            var c = PimForms.ReadContact(PimData.Parse(item.Data));
+                            Add($"Contacts/{PathOf(folder)}/{Clean($"{c.FirstName} {c.LastName} {c.Company}")} [{item.Id}].vcf",
+                                Encoding.UTF8.GetBytes(VCard(c)));
+                        }
+                        break;
+                    case FolderKind.Calendar:
+                        foreach (var item in store.Items(user.Id, folder.Id).Where(i => take(i.Id)))
+                        {
+                            var fields = PimData.Parse(item.Data);
+                            var e = PimForms.ReadEvent(fields);
+                            Add($"Calendars/{PathOf(folder)}/{e.Start:yyyy-MM-dd} {Clean(e.Subject)} [{item.Id}].ics",
+                                Encoding.UTF8.GetBytes(ICalendar(e, $"{user.Id}-{item.Id}")));
+                        }
+                        break;
+                    case FolderKind.Tasks:
+                        foreach (var item in store.Items(user.Id, folder.Id).Where(i => take(i.Id)))
+                        {
+                            var t = PimForms.ReadTask(PimData.Parse(item.Data));
+                            Add($"Tasks/{PathOf(folder)}/{Clean(t.Subject)} [{item.Id}].ics",
+                                Encoding.UTF8.GetBytes(Todo(t, $"{user.Id}-{item.Id}")));
+                        }
+                        break;
+                    case FolderKind.Notes:
+                        foreach (var item in store.Items(user.Id, folder.Id).Where(i => take(i.Id)))
+                        {
+                            var n = PimForms.ReadNote(PimData.Parse(item.Data));
+                            Add($"Notes/{PathOf(folder)}/{Clean(n.Subject)} [{item.Id}].txt",
+                                Encoding.UTF8.GetBytes($"{n.Subject}\r\n\r\n{n.Text}"));
+                        }
+                        break;
+                }
+            });
+        }
     }
 
     private static string Todo(TaskForm t, string id) => Lines([
@@ -93,7 +128,7 @@ public static class MailboxExport
         "END:VTODO", "END:VCALENDAR"]);
 
     /// <summary>Makes any text safe as one component of a file name.</summary>
-    private static string Clean(string? text)
+    internal static string Clean(string? text)
     {
         var name = new string((text ?? "").Select(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? '_' : c).ToArray()).Trim(' ', '.');
         if (name.Length > 60) name = name[..60].TrimEnd();

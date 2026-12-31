@@ -160,6 +160,7 @@ async function start() {
   role = session.role ?? 'full';
   permissions = session.permissions ?? [];
   site = session.site ?? null;
+  domains = session.domains ?? [];
   superAdmin = session.superAdmin ?? false;
   brand = session.organization ?? brand;
   setSiteStyle(brand.appearance);
@@ -275,6 +276,7 @@ const statuses = {
 
 const ticked = new Set();  // mailboxes ticked for a change to several at once
 let adding = null;         // 'new' or 'import' while that form fills the reading pane
+let domains = [];          // the mail domains of the site being looked after
 
 // The list of mailboxes (find, sort out, change several at once) and the commands that go with it.
 function directory(list) {
@@ -372,36 +374,54 @@ async function users() {
     h('h2', null, title), adding === 'new' ? newMailbox() : adding === 'shared' ? newSharedMailbox(list) : importMailboxes(list)));
 }
 
+// The start of an address, with the site's domain already there. A whole address typed in is taken as it is, and
+// an empty box stays empty. An existing address on one of the domains is shown split the same way.
+function newAddress(label, { value = '', required = true, help, placeholder = '' } = {}) {
+  const [before, after] = value.split('@');
+  const own = domains.find(d => d.toLowerCase() === after?.toLowerCase());
+  const local = input(own ? before : value, { required, placeholder, autocomplete: 'off', spellcheck: false, ariaLabel: label });
+  const choice = domains.length > 1 ? select(domains.map(d => [d, `@${d}`]), own ?? domains[0]) : null;
+  choice?.setAttribute('aria-label', 'Domain');
+  const suffix = h('span', { class: 'muted' }, choice ?? (domains.length ? `@${domains[0]}` : ''));
+  suffix.hidden = local.value.includes('@');
+  local.addEventListener('input', () => { suffix.hidden = local.value.includes('@'); });
+  const whole = () => {
+    const typed = local.value.trim();
+    return !typed || typed.includes('@') || !domains.length ? typed : `${typed}@${choice?.value ?? domains[0]}`;
+  };
+  return { node: field(label, h('span', { class: 'address-at' }, local, suffix), help), whole };
+}
+
 // A mailbox nobody signs in to, such as info@ or sales@, made together with those who use it.
 function newSharedMailbox(list) {
-  const email = input('', { type: 'email', required: true }), name = input('', { maxLength: 200 });
+  const address = newAddress('Email address'), name = input('', { maxLength: 200 });
   const members = list.filter(u => !u.shared && !u.resource).map(u => ({ id: u.id, control: box(false), label: u.email }));
   const level = select([['2', 'Read and change'], ['1', 'Read only']], '2'), sendAs = box(true);
   return [h('p', { class: 'muted' }, 'Its mail, calendar and contacts appear beside each member\'s own. Nobody signs in to it directly.'),
     form(() => act(async () => {
-      await api('POST', '/shared-mailboxes', { email: email.value, displayName: name.value.trim(),
+      await api('POST', '/shared-mailboxes', { email: address.whole(), displayName: name.value.trim(),
         members: members.filter(m => m.control.checked).map(m => m.id), level: Number(level.value), sendAs: sendAs.checked });
       adding = null;
     }, 'Shared mailbox created.'),
-      'Create shared mailbox', field('Email address', email), field('Display name', name),
+      'Create shared mailbox', address.node, field('Display name', name),
       h('fieldset', { class: 'members' }, h('legend', null, 'Members'),
         members.length ? members.map(m => check(m.label, m.control)) : h('p', null, 'Create a mailbox for a person first.')),
       field('Members may', level), check('Members may send mail as this address', sendAs))];
 }
 
 function newMailbox() {
-  const email = input('', { type: 'email', required: true }), name = input(''), secret = password(), quota = input('0', { type: 'number', min: 0 });
+  const address = newAddress('Email address'), name = input(''), secret = password(), quota = input('0', { type: 'number', min: 0 });
   const first = input('', { maxLength: 200 }), last = input('', { maxLength: 200 }), renew = box(true);
   secret.required = true;
   return form(() => act(async () => {
     const full = [first.value.trim(), last.value.trim()].filter(Boolean).join(' ');
-    const { id } = await api('POST', '/users', { email: email.value, displayName: name.value.trim() || full, password: secret.value,
+    const { id } = await api('POST', '/users', { email: address.whole(), displayName: name.value.trim() || full, password: secret.value,
       quotaMb: Number(quota.value) });
     if (full) await api('PUT', `/users/${id}/profile`, { firstName: first.value, lastName: last.value });
     if (renew.checked) await api('PUT', `/users/${id}/password-state`, { on: true });
     adding = null;
   }, 'Mailbox created.'),
-    'Create mailbox', field('Email address', email), field('First name', first), field('Last name', last),
+    'Create mailbox', address.node, field('First name', first), field('Last name', last),
     field('Display name', name, 'Empty uses the first and last name.'), field('Password', secret, 'At least 8 characters.'),
     check('Ask for a new password at the first webmail sign-in', renew),
     field('Storage limit (MB)', quota, '0 means unlimited.'));
@@ -435,7 +455,10 @@ function importMailboxes(existing) {
         continue;
       }
       const row = Object.fromEntries((columns ?? plain).map((key, i) => [key, cells[i] ?? '']).filter(([key]) => key));
-      const { email, name = '', password: given = '', quotamb = '0' } = row;
+      const { name = '', password: given = '', quotamb = '0' } = row;
+      // A name alone gets the site's domain.
+      const typed = (row.email ?? '').trim();
+      const email = typed && !typed.includes('@') && domains.length ? `${typed}@${domains[0]}` : typed;
       const details = Object.fromEntries(profileFields.map(([key]) => [key, row[key]]).filter(([, value]) => value));
       // Details given are laid over what the mailbox has, so an empty cell changes nothing.
       const describe = async id => Object.keys(details).length > 0 &&
@@ -665,7 +688,7 @@ function accessTab(user) {
 }
 
 function addressTab(user, groupList) {
-  const alias = input('', { type: 'email', required: true, placeholder: 'sales@example.com' });
+  const alias = newAddress('Extra address', { placeholder: 'sales' });
   const mine = [user.email, ...user.aliases].map(a => a.toLowerCase());
   const memberships = groupList.map(g => [g, box(g.members.some(m => mine.includes(m.toLowerCase())))]);
   const save = () => act(async () => {
@@ -679,7 +702,7 @@ function addressTab(user, groupList) {
   return [
     panel('Aliases',
       user.aliases.length > 0 && table(['Address', ''], user.aliases.map(a => [a, button('Remove', () => act(() => api('DELETE', `/aliases?address=${encodeURIComponent(a)}`), 'Alias removed.'))])),
-      form(() => act(() => api('POST', `/users/${user.id}/aliases`, { alias: alias.value }), 'Alias added.'), 'Add alias', field('Extra address', alias))),
+      form(() => act(() => api('POST', `/users/${user.id}/aliases`, { alias: alias.whole() }), 'Alias added.'), 'Add alias', alias.node)),
     can('groups') && panel('Groups and distribution lists', groupList.length
       ? form(save, 'Save groups', memberships.map(([g, control]) => check(g.address ? `${g.name} (${g.address})` : g.name, control)))
       : h('p', { class: 'muted' }, 'There are no groups yet.'))
@@ -1513,7 +1536,39 @@ async function backups() {
     return { element, read: () => ({ enabled: enabled.checked, time: time.value, days: days.filter(([, c]) => c.checked).map(([d]) => d) }) };
   };
   const fullRuns = schedule('Full backup', s.full, b.nextFull), diff = schedule('Differential backup', s.differential, b.nextDifferential);
-  const run = isFull => act(() => api('POST', '/backups', { full: isFull }), 'Backup written.');
+  // How far a backup has got, asked while it runs.
+  const bar = h('progress', { max: 100, value: 0, ariaLabel: 'Backup progress' }), doing = h('span', { class: 'muted', role: 'status' });
+  const meter = h('div', { class: 'backup-progress' }, bar, doing);
+  meter.hidden = !b.running;
+  const follow = ours => {
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (!meter.isConnected) return clearInterval(timer);
+      if (asking) return;
+      asking = true;
+      const now = await api('GET', '/backups/progress').catch(() => null);
+      asking = false;
+      if (now?.running && now.step) {
+        bar.value = now.percent;
+        doing.textContent = `${now.step}: ${now.percent}%`;
+      } else if (now && !now.running && !ours) {
+        // One that was already going when the page was opened has finished.
+        clearInterval(timer);
+        show('backups');
+      }
+    }, 400);
+    return timer;
+  };
+  if (b.running) setTimeout(() => follow(false));
+  const run = async isFull => {
+    meter.hidden = false;
+    bar.value = 0;
+    doing.textContent = 'Starting';
+    const timer = follow(true);
+    await act(() => api('POST', '/backups', { full: isFull }), 'Backup written.');
+    clearInterval(timer);
+    meter.hidden = true;
+  };
 
   const restorePanel = file => {
     const secret = input('', { type: 'password', required: true, autocomplete: 'current-password' });
@@ -1559,6 +1614,7 @@ async function backups() {
     ['now', 'Backups',
     panel('Back up now', b.last && h('p', { class: b.last.ok ? 'ok-text' : 'danger-text' }, `${when(b.last.time)}: ${b.last.message}`),
       h('div', { class: 'actions' }, button('Full backup', () => run(true), 'primary'), button('Differential backup', () => run(false))),
+      meter,
       h('p', { class: 'muted' }, 'A differential backup holds everything changed since the last full one, and needs that one to restore.')),
     restoreArea,
     panel(`Backups in ${b.destination}`, b.files.length ? table(['Created', 'Type', 'Size', ''], b.files.map(f => [when(f.created),
@@ -1580,6 +1636,7 @@ async function backups() {
         prefix: prefix.value.trim(), accessKey: accessKey.value.trim(), secretKey: secretKey.value }
     } }), 'Backup settings saved.'), 'Save backup settings',
       field('Folder', directory, 'On the server. Another disk is safest. Empty uses the data directory. A share that needs a password goes under Second folder.'),
+      site && h('p', { class: 'muted' }, `In any folder or server set below, this site's backups go into their own folder, ${site.domain}.`),
       h('p', null, 'Include:'), check('Configuration', configuration), check('Mailboxes, contacts, calendars and accounts', mailboxes),
       check('Certificates and keys', system),
       field('Encryption passphrase', passphrase, b.hasPassphrase ? 'Set. Leave empty to keep it.'
@@ -1730,13 +1787,15 @@ function memberPicker(initial) {
 
 // Create form (group is null) or edit form for a group or distribution list.
 function groupForm(group) {
-  const name = input(group?.name, { required: true }), address = input(group?.address, { type: 'email' });
+  const name = input(group?.name, { required: true });
+  const address = newAddress('List address', { value: group?.address ?? '', required: false,
+    help: 'Optional. Mail sent here goes to every member.' });
   const members = memberPicker(group?.members ?? []);
   const policy = select(policies, String(group?.policy ?? 1));
-  const body = () => ({ name: name.value, address: address.value || null, policy: Number(policy.value), members: members.values() });
+  const body = () => ({ name: name.value, address: address.whole() || null, policy: Number(policy.value), members: members.values() });
   return form(() => act(() => api(group ? 'PUT' : 'POST', group ? `/groups/${group.id}` : '/groups', body()), 'Group saved.'),
     group ? 'Save changes' : 'Create group', field('Name', name),
-    field('List address', address, 'Optional. Mail sent here goes to every member.'),
+    address.node,
     field('Who may send to the list', policy),
     members.node);
 }

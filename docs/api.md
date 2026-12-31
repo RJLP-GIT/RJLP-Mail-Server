@@ -208,6 +208,7 @@ administrators allowed to open mailboxes.
 |---|---|---|
 | `GET /backups` | | Backups and schedule. |
 | `POST /backups` | `full` | Runs a backup. |
+| `GET /backups/progress` | | Whether one is running, its step and percentage. |
 | `PUT /backups/settings` | `settings, clearPassphrase` | Where and when. |
 | `GET`, `DELETE /backups/{name}` | | Downloads or deletes a backup. Only one with a passphrase downloads this way. |
 | `POST /backups/{name}/protect` | `password` | Makes a password protected copy of a backup without a passphrase; answers `id`. |
@@ -272,6 +273,7 @@ For super administrators, on the first site.
 |---|---|---|
 | `GET /sites` | | The sites. |
 | `POST /sites` | `name, domain, hostname, adminName, adminPassword, manageOnly` | Adds a site. |
+| `POST /sites/{id}/name` | `name` | Renames a site; `main` is the first. |
 | `POST /sites/select` | `id` | Chooses the site later calls are about; empty is the first. |
 | `POST /sites/key` | `id, current` | Shows a recovery key. |
 | `POST /sites/{id}/lock` | `current` | Makes a site manage only, for good. |

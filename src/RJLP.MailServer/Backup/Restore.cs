@@ -129,7 +129,7 @@ public static class Restore
 
     private static string SafeName(string entry) => Path.GetFileName(entry.Replace('\\', '/'));
 
-    private static void Combine(string differential, string full, long maxId, byte[]? key)
+    internal static void Combine(string differential, string full, long maxId, byte[]? key)
     {
         using var db = new SqliteDb(differential, SqliteDb.KeyFor(differential, key));
         db.Execute("ATTACH DATABASE ? AS base", full);

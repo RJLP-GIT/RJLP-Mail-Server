@@ -52,8 +52,30 @@ public static class SiteDatabase
         using (var db = new SqliteDb(file)) db.Script("PRAGMA wal_checkpoint(TRUNCATE)");
         var working = file + ".encrypting";
         File.Delete(working);
-        File.Copy(file, working);
-        SqliteDb.Encrypt(working, made);
+        var total = new FileInfo(file).Length;
+        var told = 0;
+        // Each part is followed by the size of the file it is writing.
+        void Part(int from, int to, string writing, Action work)
+        {
+            using var timer = new Timer(_ =>
+            {
+                try { Tell(from + (int)((to - from) * Math.Min(1.0, (double)new FileInfo(writing).Length / total))); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // not there yet
+            }, null, 500, 500);
+            work();
+            Tell(to);
+        }
+        void Tell(int percent)
+        {
+            lock (keys)
+            {
+                if (percent < told + 10 && percent < 100 || percent <= told) return;
+                told = percent;
+                say?.Invoke($"  Encrypting: {percent}%");
+            }
+        }
+        Part(0, 30, working, () => File.Copy(file, working));
+        Part(30, 80, working + "-journal", () => SqliteDb.Encrypt(working, made));
         using (var db = new SqliteDb(working, made))
         {
             if (db.Query("PRAGMA integrity_check", r => r.Text(0))[0] != "ok")
@@ -66,6 +88,7 @@ public static class SiteDatabase
         File.Delete(file + "-wal");
         File.Delete(file + "-shm");
         File.Move(working, file, overwrite: true);
+        Tell(100);
         options.DatabaseKey = made;
         // Differential backups cannot build on a full one made before this.
         using (var store = new MailStore(file, made)) store.SetMeta("generation", Guid.NewGuid().ToString("N"));

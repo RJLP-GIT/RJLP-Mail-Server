@@ -35,6 +35,26 @@ jobs:
               tar -czf "dist/$name.tar.gz" -C staging "$name"
             fi
           done
+          # The emergency recovery program: one file each. The names must not end like the server packages do,
+          # or an installed server would take one for its upgrade.
+          for rid in win-x64 linux-x64 linux-arm64; do
+            case "$rid" in win-x64) system=Windows ;; linux-x64) system=Linux ;; *) system=Linux-ARM ;; esac
+            name="RJLP-Mail-Emergency-Recovery-$version-$system"
+            root="staging/$name"
+            dotnet publish src/RJLP.MailRecovery -c Release -r "$rid" --self-contained -p:PublishSingleFile=true \
+              -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none \
+              -p:GenerateDocumentationFile=false -p:Version="$version" -o "staging/built-$rid"
+            mkdir -p "$root"
+            cp docs/emergency-recovery.md LICENSE.txt THIRD-PARTY-NOTICES.txt "$root/"
+            if [ "$rid" = win-x64 ]; then
+              cp "staging/built-$rid/RJLP-Mail-Emergency-Recovery.exe" "$root/"
+              (cd staging && zip -qr "../dist/$name.zip" "$name")
+            else
+              cp "staging/built-$rid/RJLP-Mail-Emergency-Recovery" "$root/"
+              chmod +x "$root/RJLP-Mail-Emergency-Recovery"
+              tar -czf "dist/$name.tar.gz" -C staging "$name"
+            fi
+          done
           # Docker: what "docker build" needs, taken from the files in the repository.
           name="rjlp-mail-server-$version-docker"
           root="staging/$name"
@@ -95,6 +115,7 @@ jobs:
           | Linux (x64) | `...-linux-x64.tar.gz` |
           | Linux (ARM64) | `...-linux-arm64.tar.gz` |
           | Docker | `...-docker.zip` (see `DOCKER.txt` inside) |
+          | Emergency recovery (only when needed) | `RJLP-Mail-Emergency-Recovery-...` |
 
           Unpack, then run `deploy\install-windows.ps1` (elevated PowerShell) or `sudo deploy/install-linux.sh`.
           `SHA256SUMS` lists the checksums.

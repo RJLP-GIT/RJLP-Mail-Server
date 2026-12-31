@@ -73,6 +73,14 @@ function Protect-Folder($path, [string[]]$also = @()) {
     if ($LASTEXITCODE -ne 0) { throw "Could not secure $path." }
 }
 
+# A progress bar in this window, and a line that stays. An upgrade from the web pages has no window, only the line.
+if ($env:RJLPMAIL_UPGRADING) { $ProgressPreference = 'SilentlyContinue' }
+$steps = 7
+function Show-Step($number, $text) {
+    Write-Progress -Activity 'RJLP-Mail Server setup' -Status "Step $number of $($steps): $text" -PercentComplete ([int](100 * ($number - 1) / $steps))
+    Write-Host "[$number/$steps] $text"
+}
+
 function Set-ServiceProgram($program, $configFile) {
     $command = "`"$program\rjlp-mail-server.exe`" --config `"$configFile`" serve"
     if (-not (Get-Service $service -ErrorAction SilentlyContinue)) {
@@ -166,6 +174,7 @@ if ($upgrade -and (Test-Path $oldDataDir)) {
     }
 }
 
+Show-Step 1 'Checking this computer'
 $prebuilt = Join-Path $repo 'app'
 $build = -not (Test-Path (Join-Path $prebuilt 'rjlp-mail-server.exe'))
 if ($build -and (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -or -not ((dotnet --list-sdks) -match '^9\.'))) {
@@ -175,7 +184,9 @@ if ($build -and (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -or -no
 
 # ---- keep what is there ----
 
+Show-Step 2 'Stopping the service'
 if ($running) { Stop-Service $service }
+Show-Step 3 'Keeping a copy of the program and data'
 
 if ($upgrade) {
     Remove-ProgramCopy $previous
@@ -236,6 +247,7 @@ function Restore-Previous {
 # ---- install ----
 
 try {
+    Show-Step 4 'Copying the program files'
     if ($build) {
         dotnet publish "$repo\src\RJLP.MailServer" -c Release -r win-x64 --self-contained -o $InstallDir
         if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
@@ -257,6 +269,7 @@ try {
             Set-Content $config -Encoding utf8
     }
 
+    Show-Step 5 'Setting up the service and permissions'
     Set-ServiceProgram $InstallDir $config
     # Lets the command line find the configuration, and tells people where it is.
     Set-Content (Join-Path $InstallDir 'config-location.txt') $config -Encoding utf8
@@ -270,9 +283,15 @@ try {
     sc.exe failure $service reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
 
     # A database from 1.x is encrypted here, where there is no time limit and errors can be seen.
-    & "$InstallDir\rjlp-mail-server.exe" --config $config prepare
+    Show-Step 6 'Preparing the database'
+    & "$InstallDir\rjlp-mail-server.exe" --config $config prepare | ForEach-Object {
+        if ($_ -match '(\d+)%') { Write-Progress -Id 1 -Activity 'Encrypting the mail database' -PercentComplete ([Math]::Min(100, [int]$Matches[1])) }
+        Write-Host $_
+    }
     if ($LASTEXITCODE -ne 0) { throw 'The mail database could not be prepared for the new version.' }
 
+    Write-Progress -Id 1 -Activity 'Encrypting the mail database' -Completed
+    Show-Step 7 'Starting the server and finishing'
     if ($wasRunning) {
         # It was in use, so start the new version and make sure it answers.
         Start-Service $service
@@ -280,6 +299,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'The new version did not start answering.' }
     }
 } catch {
+    Write-Progress -Activity 'RJLP-Mail Server setup' -Completed
     $startupLog = Join-Path $DataDir 'logs\startup-error.log'
     if ((Test-Path $startupLog) -and (Get-Item $startupLog).LastWriteTime -gt (Get-Date).AddMinutes(-10)) {
         Write-Warning "What the new version reported: $((Get-Content $startupLog -Tail 15) -join [Environment]::NewLine)"
@@ -344,6 +364,7 @@ if ($moving) {
     }
 }
 
+Write-Progress -Activity 'RJLP-Mail Server setup' -Completed
 Write-Host @"
 
   Program:  $InstallDir

@@ -47,6 +47,12 @@ public static partial class AdminApi
             });
         });
 
+        api.MapGet("/backups/progress", (BackupService backups) =>
+        {
+            var now = backups.Progress;
+            return Results.Json(new { backups.Running, step = now?.Step, percent = now?.Percent });
+        });
+
         api.MapPut("/backups/settings", async (BackupUpdate update, HttpContext http, ServerOptions options, BackupService backups) =>
         {
             if (update.Settings is not { } next) return Fail("No settings received.");
@@ -54,9 +60,6 @@ public static partial class AdminApi
             if (next.Passphrase.Length == 0 && !update.ClearPassphrase) next.Passphrase = raw.Backup.Passphrase;
             next.Directory = next.Directory.Trim();
             next.CopyTo = next.CopyTo.Trim();
-            if (options.IsSite && (next.Directory.Length > 0 || !Sites.SiteHost.Elsewhere(next.CopyTo)))
-                return Fail("A site keeps its backups in its own folder. A further copy can go to a share on another computer " +
-                            "(\\\\server\\share), FTP or cloud storage.");
             next.S3.Endpoint = next.S3.Endpoint.Trim();
             // An empty password keeps the stored one, but never hands it to a different account or computer.
             next.CopyUser = next.CopyUser.Trim();
@@ -97,23 +100,31 @@ public static partial class AdminApi
             var resolved = next.Directory.Length == 0 ? "" : Path.GetFullPath(next.Directory, Path.GetDirectoryName(options.ConfigFile)!);
 
             // Prove now, not at two in the morning, that the service account can write there.
-            var folder = resolved.Length > 0 ? resolved : Path.Combine(options.DataDirectory, "backups");
-            Directory.CreateDirectory(folder);
-            var probe = Path.Combine(folder, $".write-test-{Guid.NewGuid():N}");
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
+            var folder = resolved.Length > 0 ? BackupService.OwnFolder(options, resolved) : Path.Combine(options.DataDirectory, "backups");
+            try
+            {
+                Directory.CreateDirectory(folder);
+                var probe = Path.Combine(folder, $".write-test-{Guid.NewGuid():N}");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Fail($"The server cannot write to that folder. Give its service account access to it. {ex.Message}");
+            }
             var copy = next.CopyTo.Length == 0 ? "" : Path.GetFullPath(next.CopyTo, Path.GetDirectoryName(options.ConfigFile)!);
             try
             {
                 if (copy.Length > 0)
                 {
                     using var share = NetworkShare.Open(copy, next.CopyUser, next.CopyPassword);
-                    Directory.CreateDirectory(copy);
-                    var test = Path.Combine(copy, $".write-test-{Guid.NewGuid():N}");
+                    var own = BackupService.OwnFolder(options, copy);
+                    Directory.CreateDirectory(own);
+                    var test = Path.Combine(own, $".write-test-{Guid.NewGuid():N}");
                     File.WriteAllText(test, "");
                     File.Delete(test);
                 }
-                if (ftp.Host.Length > 0) await RemoteCopy.ProbeFtpAsync(ftp, http.RequestAborted);
+                if (ftp.Host.Length > 0) await RemoteCopy.ProbeFtpAsync(BackupService.OwnFtp(options, ftp), http.RequestAborted);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException
                                            or OperationCanceledException)

@@ -75,6 +75,7 @@ public static class AdminPermissions
             @"DELETE /api/signature-templates/\d+")),
         new("backups", "Backups", "See the backups and run one. Downloading, restoring and changing where they go stay with full administrators.", Of(
             @"GET /api/backups",
+            @"GET /api/backups/progress",
             @"POST /api/backups"))
     ];
 

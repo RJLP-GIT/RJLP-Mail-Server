@@ -248,7 +248,7 @@ public static partial class AdminApi
             var mayChooseSites = super || name is not null && !options.IsSite && role == "full";
             var site = options.IsSite ? new { id = options.SiteId, domain = options.Domains[0], locked = store.PrivacyLocked } : null;
             return Results.Json(new { name = super ? name![AdminSessions.Super.Length..] : name, sso, setupRequired = !store.HasAdmins(), totp,
-                organization = Brand(store), role, site, superAdmin = mayChooseSites,
+                organization = Brand(store), role, site, superAdmin = mayChooseSites, domains = name is null ? null : options.Domains,
                 roleName = name is null ? null : role == "sitekeeper" ? "Super administrator (manage only)" : RoleName(store, role),
                 permissions = name is null ? null : Granted(store, name) });
         });

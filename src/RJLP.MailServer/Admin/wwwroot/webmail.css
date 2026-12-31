@@ -368,3 +368,12 @@ html[data-look] body.outlook #ribbon button.primary svg, html body.outlook #ribb
 .outlook .compose-form > .actions > .send::before { content:"\27A4"; margin-right:.45rem; }
 .outlook .compose-form > .actions > .draft { color:var(--accent); border-color:var(--accent); }
 .outlook .compose-form > .actions > .danger { color:var(--c-warn); border-color:var(--c-warn); }
+
+/* A new address: what is typed, then the domain. */
+.outlook .address-at { display:flex; align-items:center; gap:.4rem; }
+.outlook .address-at > input { flex:1; min-width:0; margin:0; }
+.outlook .address-at > span > select { margin:0; }
+
+/* A running backup or upload. */
+.outlook .backup-progress:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:.8rem; margin:.6rem 0; }
+.outlook .backup-progress progress { flex:1; min-width:12rem; max-width:32rem; height:1rem; accent-color:var(--fill); }

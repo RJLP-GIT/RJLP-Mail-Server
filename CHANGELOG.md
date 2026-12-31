@@ -2,6 +2,62 @@
 
 Each release takes its notes from its own section here, so add one before tagging a new version.
 
+## 2.0.2
+
+### New: RJLP-Mail Emergency Recovery
+
+A separate program for getting mail back when the server cannot be used. It needs no installation and no running
+server: one file for Windows, Linux or Linux on ARM, downloaded apart from the server.
+
+- **Opens** the mail database (`mail.db`), or a full or differential backup (`.zip` or `.zip.enc`).
+- **Unlocks** with the backup password, the recovery key, or a key file from the server's `keys` folder.
+- **Browses** every mailbox and folder, with search, and shows messages as plain text. Can check the database for damage.
+- **Downloads** whole mailboxes, folders or single items as an unencrypted zip (mail as `.eml`, contacts as `.vcf`,
+  calendars and tasks as `.ics`, notes as `.txt`). What cannot be read in a damaged database is listed in
+  `NOT-RECOVERED.txt` and the rest is still recovered.
+- **Recovers to a server** you name, signing in as its administrator (two-step codes and several sites work). Each
+  mailbox can go to a different address, missing mailboxes can be made, and what is already there is skipped.
+- Works on a private copy, which is removed when the program closes, and answers only on the computer it runs on.
+
+See [docs/emergency-recovery.md](docs/emergency-recovery.md).
+
+### Added: progress
+
+- *Server → Backups* shows a progress bar with the current step (copying the database, compressing, encrypting,
+  checking, copying elsewhere) while a backup runs, including one already running when the page is opened.
+- The Windows installer shows a progress bar and numbered steps in its PowerShell window, with a second bar while a
+  database from 1.x is encrypted. The Linux installer shows a bar for each step.
+- Upgrades started from the web pages have no window on the server; the same steps appear in the upgrade log.
+- *Server → Updates* shows a progress bar while a package file uploads. Once a package is uploaded or downloaded, its
+  **Install** box appears at the top of the page, ready for your password.
+
+### Changed: backup folders for sites
+
+- A site can now keep its backups in another folder on the server, or copy them to any folder or share, under
+  *Server → Backups* for that site. Before, it was refused.
+- In a folder, share, FTP server or cloud bucket you set, a site's backups go into a folder named after its domain,
+  so several sites can share one place without seeing, overwriting or deleting each other's. The first site's
+  backups stay where they are.
+- Copies a site already sent to FTP or cloud storage stay where they were; new ones go into its domain folder.
+- A folder the server may not write to is now reported when you save, not as a server error.
+
+### Changed: telling sites apart
+
+- *Access → Sites* has a **Rename** button for every site, the first included. Only the name changes, not the domain,
+  server name or data.
+- The first site is marked **(Admin)** in the list and in the selector at the top of the pages, since upgrades,
+  modules, network ports and sites are changed only there. The selector now shows site names; the first site's is its
+  domain until you rename it.
+
+### Changed: adding addresses
+
+- *New mailbox* and *New shared mailbox* show the site's domain after the address box, so only the part before the
+  `@` needs typing. A server with several domains offers a list of them.
+- A whole address typed in the box is used as it is.
+- A mailbox's *Add alias* box and a group's *List address* work the same way. A group's existing address is shown
+  as the part before the `@` with its domain beside it; leaving the box empty still means no list address.
+- *Import several mailboxes* adds the domain to a line that gives only the name before the `@`.
+
 ## 2.0.1
 
 Several mail domains on one server, each kept completely apart, with encrypted databases, more colour and a

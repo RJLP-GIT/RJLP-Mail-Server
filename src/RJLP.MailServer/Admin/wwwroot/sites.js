@@ -16,12 +16,15 @@ export async function siteSelector(api, currentId) {
   const { sites, first } = await api('GET', '/sites');
   if (!sites.length) return null;
   const choose = h('select', { class: 'site-choice', ariaLabel: 'Site' },
-    h('option', { value: '' }, first.domains[0] ?? first.hostname),
-    sites.filter(s => s.running).map(s => h('option', { value: s.id }, s.domain)));
+    h('option', { value: '' }, `${firstName(first)} (Admin)`),
+    sites.filter(s => s.running).map(s => h('option', { value: s.id }, s.name)));
   choose.value = currentId;
   choose.addEventListener('change', () => openSite(api, choose.value).catch(error => say(error.message, true)));
   return choose;
 }
+
+// What the first site is called: the name given to it, or else its domain.
+const firstName = first => first.name || (first.domains[0] ?? first.hostname);
 
 let made = null; // the recovery key of a site just created, shown until the page is left
 
@@ -36,14 +39,24 @@ export async function sitesPage({ api, act, show, changed }) {
       await show('sites');
     }, '', false);
   };
+  const rename = (id, now) => {
+    const name = prompt('New name for the site', now)?.trim();
+    if (name && name !== now) act(async () => {
+      await call(api, `/sites/${id}/name`, { name });
+      changed(); // the header's selector
+      await show('sites');
+    }, '', false);
+  };
   const rows = [
-    [h('b', null, 'First site'), first.domains.join(', '), first.hostname, '', 'Running', 'Full access',
+    [h('b', null, `${firstName(first)} (Admin)`), first.domains.join(', '), first.hostname, '', 'Running', 'Full access',
       h('div', { class: 'actions' }, button('Open', () => act(() => openSite(api, ''), '', false)),
+        button('Rename', () => rename('main', firstName(first))),
         button('Recovery key', () => showKey('', first.domains[0] ?? first.hostname)))],
     ...sites.map(s => [s.name, s.domain, s.hostname, String(s.mailboxes ?? ''),
       h('span', { class: s.running ? '' : 'danger-text' }, s.running ? 'Running' : 'Not running: see the logs'),
       s.locked ? 'Manage only' : 'Full access',
       h('div', { class: 'actions' }, s.running && button('Open', () => act(() => openSite(api, s.id), '', false)),
+        button('Rename', () => rename(s.id, s.name)),
         s.running && !s.locked && button('Make manage only', () => {
           if (confirmed() && confirm(`Give up access to the mail of ${s.domain}? You will not be able to turn this back on.`))
             act(() => call(api, `/sites/${s.id}/lock`, { current: current.value }), `You can no longer open the mail of ${s.domain}.`);
@@ -86,7 +99,8 @@ export async function sitesPage({ api, act, show, changed }) {
     h('div', { class: 'actions' }, button('I have kept it', () => { made = null; show('sites'); }, 'primary')));
   return [
     key,
-    panel('Sites', h('p', { class: 'muted' }, 'Each site has its own mail domain, encrypted database, certificate, settings, backups and administrators.'),
+    panel('Sites', h('p', { class: 'muted' }, 'Each site has its own mail domain, encrypted database, certificate, settings, backups and administrators. ' +
+      'The one marked (Admin) is the first: upgrades, modules, the network ports and the sites themselves are changed only there.'),
       table(['Name', 'Domain', 'Server name', 'Mailboxes', 'State', 'Your access', ''], rows),
       field('Your password', current, 'Needed to see a recovery key, remove a site or give up access to it.')),
     panel('Add a site', form(create, 'Create site',

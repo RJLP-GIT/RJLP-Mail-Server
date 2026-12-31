@@ -3,7 +3,7 @@
 Your own mail, calendar and contacts server. Phones connect with **Exchange ActiveSync**, Outlook and other
 programs connect too, and everything is also available in a web browser. It runs on Windows and Linux.
 
-**Version 2.0.1.** This guide is for the people who use the server and those who look after it. Installation,
+**Version 2.0.2.** This guide is for the people who use the server and those who look after it. Installation,
 configuration and everything technical is in the [technical reference](TECHNICAL.md).
 
 ## Contents
@@ -339,6 +339,10 @@ read, download or restore what you find. Nothing else is disturbed.
 
 **Restore the whole server:** *Restore* beside a backup. This replaces what is there.
 See [Backup and restore](TECHNICAL.md#backup-and-restore).
+
+**If the server cannot be used at all:** download **RJLP-Mail Emergency Recovery** from the releases page. It opens a
+backup or the database on any computer, lets you look through the mailboxes, and saves them as a zip or puts them back
+on a server. See [Emergency recovery](docs/emergency-recovery.md).
 
 **Retention and legal hold:** under *Settings → Mail delivery*, or on a mailbox's Profile tab. A retention period
 **deletes mail** older than the number of days you set, so it is off until you choose one. A legal hold stops

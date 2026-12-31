@@ -1,5 +1,5 @@
 # Builds the release packages on this computer, into Releases\<version>:
-# Windows (.zip), Linux x64 and ARM64 (.tar.gz), Docker (.zip) and SHA256SUMS.
+# Windows (.zip), Linux x64 and ARM64 (.tar.gz), Docker (.zip), the emergency recovery program and SHA256SUMS.
 # The Windows and Linux packages hold what .github\workflows\release.yml puts in them; keep the two in step.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy\package.ps1 [-Version 1.2.0]
@@ -34,7 +34,7 @@ function New-LinuxArchive([string]$staging, [string]$name, [string]$archive) {
         $path = $item.FullName.Substring($staging.Length + 1).Replace('\', '/')
         $listed = $path.Replace(' ', '\040').Replace('#', '\043')
         if ($item.PSIsContainer) { $lines += "./$listed type=dir mode=0755 uid=0 gid=0"; continue }
-        $mode = if ($path -like '*.sh' -or $path -eq "$name/app/rjlp-mail-server") { '0755' } else { '0644' }
+        $mode = if ($path -like '*.sh' -or $path -eq "$name/app/rjlp-mail-server" -or $path -eq "$name/RJLP-Mail-Emergency-Recovery") { '0755' } else { '0644' }
         $lines += "./$listed type=file mode=$mode uid=0 gid=0 content=./$listed"
     }
     $list = Join-Path $staging "$name.mtree"
@@ -75,6 +75,33 @@ try {
             foreach ($script in Get-ChildItem (Join-Path $root 'deploy\modules\*.sh')) {
                 Copy-UnixText $script.FullName (Join-Path $folder "deploy\modules\$($script.Name)")
             }
+            $archive = Join-Path $output "$name.tar.gz"
+            New-LinuxArchive $staging $name $archive
+        }
+        $made += $archive
+    }
+
+    # The emergency recovery program: one file each, downloaded on its own. The names must not end like the
+    # server packages do, or an installed server would take one for its upgrade.
+    foreach ($rid in 'win-x64', 'linux-x64', 'linux-arm64') {
+        $system = @{ 'win-x64' = 'Windows'; 'linux-x64' = 'Linux'; 'linux-arm64' = 'Linux-ARM' }[$rid]
+        $name = "RJLP-Mail-Emergency-Recovery-$Version-$system"
+        $folder = Join-Path $staging $name
+        $built = Join-Path $staging "built-$rid"
+        Write-Host "Building $name"
+        Invoke-Checked 'dotnet' @('publish', (Join-Path $root 'src\RJLP.MailRecovery'), '-c', 'Release', '-r', $rid, '--self-contained',
+            '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:EnableCompressionInSingleFile=true',
+            '-p:DebugType=none', '-p:GenerateDocumentationFile=false', "-p:Version=$Version", '-o', $built, '--nologo', '-v', 'quiet')
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        $program = if ($rid -eq 'win-x64') { 'RJLP-Mail-Emergency-Recovery.exe' } else { 'RJLP-Mail-Emergency-Recovery' }
+        Copy-Item (Join-Path $built $program) $folder
+        Copy-Item (Join-Path $root 'docs\emergency-recovery.md') $folder
+        foreach ($file in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') { Copy-Item (Join-Path $root $file) $folder }
+        if ($rid -eq 'win-x64') {
+            $archive = Join-Path $output "$name.zip"
+            Invoke-Checked $tar @('-a', '-cf', $archive, '-C', $staging, $name)
+        }
+        else {
             $archive = Join-Path $output "$name.tar.gz"
             New-LinuxArchive $staging $name $archive
         }

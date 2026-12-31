@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 2.0.1.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 2.0.2.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 
@@ -1183,6 +1183,13 @@ second folder and FTP or SFTP servers keep the same number of full backups; old 
 deleted, so set an expiry rule there. A failed copy is shown on the page and can raise an
 [alert](#protection-and-alerts); the local backup is kept.
 
+### Emergency recovery program
+
+`src/RJLP.MailRecovery` builds **RJLP-Mail Emergency Recovery**, which reads a database or backup without a running
+server, using the server project's own storage and backup code. It serves its pages on the loopback address only, with
+a key made for each run, and sends recovered data to a server through the [administration API](docs/api.md). How to use
+it: [docs/emergency-recovery.md](docs/emergency-recovery.md).
+
 ## Exporting a mailbox
 
 *Mailboxes → (the mailbox) → Profile → Export mailbox* (or `user export`) downloads a zip with an `.eml` file per message in folders, `.vcf`
@@ -1337,6 +1344,7 @@ and `Dockerfile`, with instructions) and `SHA256SUMS`.
 | `src/RJLP.MailServer/Acme` | ACME client and renewal |
 | `src/RJLP.MailServer/Backup` | Full and differential backups, encryption, restore, mailbox export |
 | `src/RJLP.MailServer/Admin` | Web interface: API and static pages (no build step) |
+| `src/RJLP.MailRecovery` | The emergency recovery program |
 
 Design notes:
 

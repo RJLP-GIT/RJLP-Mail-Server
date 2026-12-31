@@ -19,6 +19,9 @@ public sealed record BackupManifest(
 /// <summary>A backup file in the destination folder.</summary>
 public sealed record BackupFile(string Name, bool Full, DateTime Created, long Size, bool Encrypted, string? Base);
 
+/// <summary>How far the running backup has got.</summary>
+public sealed record BackupProgress(string Step, int Percent);
+
 /// <summary>The outcome of the last backup run since the server started.</summary>
 public sealed record BackupResult(DateTime Time, bool Ok, string Message);
 
@@ -44,9 +47,50 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
     /// <summary>True while a backup is being written.</summary>
     public bool Running => _busy.CurrentCount == 0;
 
+    /// <summary>What the running backup is doing, or null when none runs.</summary>
+    public BackupProgress? Progress { get; private set; }
+
+    private void Report(string step, int percent) => Progress = new BackupProgress(step, percent);
+
+    // Does one part of a backup, moving the figure from one value to another by how far "done" says it has got.
+    private void Watch(string step, int from, int to, Func<double> done, Action work)
+    {
+        Report(step, from);
+        using var timer = new Timer(_ =>
+        {
+            try { Report(step, from + (int)((to - from) * Math.Clamp(done(), 0, 1))); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // not there yet
+        }, null, 300, 300);
+        work();
+    }
+
+    private static double Share(string file, long of) => of > 0 ? (double)new FileInfo(file).Length / of : 0;
+
     /// <summary>The destination folder in effect.</summary>
     public static string Destination(ServerOptions options) => options.Backup.Directory.Length > 0
-        ? options.Backup.Directory : Path.Combine(options.DataDirectory, "backups");
+        ? OwnFolder(options, options.Backup.Directory) : Path.Combine(options.DataDirectory, "backups");
+
+    // In a place that was chosen, a further site keeps to a folder named after its domain, so that sites given the
+    // same place neither see, overwrite nor prune one another's backups.
+    internal static string OwnFolder(ServerOptions options, string folder) =>
+        options.IsSite ? Path.Combine(folder, options.Domains[0]) : folder;
+
+    internal static FtpOptions OwnFtp(ServerOptions options, FtpOptions ftp)
+    {
+        if (!options.IsSite) return ftp;
+        var folder = ftp.Folder.TrimEnd('/');
+        return new FtpOptions
+        {
+            Host = ftp.Host, Port = ftp.Port, Security = ftp.Security, User = ftp.User, Password = ftp.Password, Fingerprint = ftp.Fingerprint,
+            Folder = folder.Length == 0 && !ftp.Folder.StartsWith('/') ? options.Domains[0] : $"{folder}/{options.Domains[0]}"
+        };
+    }
+
+    private S3Options OwnS3(S3Options s3) => !options.IsSite ? s3 : new S3Options
+    {
+        Endpoint = s3.Endpoint, Region = s3.Region, Bucket = s3.Bucket, AccessKey = s3.AccessKey, SecretKey = s3.SecretKey,
+        Prefix = $"{s3.Prefix.Trim('/')}/{options.Domains[0]}".TrimStart('/')
+    };
 
     /// <summary>Backups in the destination folder, newest first.</summary>
     public List<BackupFile> List()
@@ -91,6 +135,7 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
         if (!await _busy.WaitAsync(0, stop)) throw new ArgumentException("A backup is already running.");
         try
         {
+            Report("Starting", 0);
             var file = await Task.Run(() => Create(full), stop);
             log.LogInformation("Backup {Name} written ({Size} bytes)", file.Name, file.Size);
             try
@@ -112,7 +157,11 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
             log.LogError("Backup failed: {Error}", ex.Message);
             throw;
         }
-        finally { _busy.Release(); }
+        finally
+        {
+            Progress = null;
+            _busy.Release();
+        }
     }
 
     // Reads the new backup back, then puts it wherever else it is wanted.
@@ -120,13 +169,18 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
     {
         var settings = options.Backup;
         var path = Path.Combine(Destination(options), name);
+        Report("Checking that it can be read", 75);
         await Task.Run(() => RemoteCopy.Verify(path, settings.Passphrase, options.DataDirectory), stop);
+        var places = new[] { settings.CopyTo, settings.Ftp.Host, settings.S3.Endpoint }.Count(p => p.Length > 0);
+        var place = 0;
+        int Reached(int finished) => 85 + 15 * finished / Math.Max(1, places);
         var done = "";
         var failed = new List<string>();
         // One place being out of reach does not keep the backup from the others.
         async Task Send(bool wanted, string where, string success, Func<Task> send)
         {
             if (!wanted) return;
+            Report($"Copying to {where}", Reached(place++));
             try
             {
                 await send();
@@ -145,18 +199,22 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
         await Send(settings.CopyTo.Length > 0, settings.CopyTo, $"copied to {settings.CopyTo}", () => Task.Run(() =>
         {
             using var share = NetworkShare.Open(settings.CopyTo, settings.CopyUser, settings.CopyPassword);
-            RemoteCopy.ToFolder(path, settings.CopyTo);
-            PruneFolder(settings.CopyTo);
+            var copy = OwnFolder(options, settings.CopyTo);
+            var target = Path.Combine(copy, Path.GetFileName(path)) + ".partial";
+            var size = new FileInfo(path).Length;
+            Watch($"Copying to {settings.CopyTo}", Reached(place - 1), Reached(place), () => Share(target, size),
+                () => RemoteCopy.ToFolder(path, copy));
+            PruneFolder(copy);
         }, stop));
         await Send(settings.Ftp.Host.Length > 0, "FTP", $"uploaded to {settings.Ftp.Host} over {(settings.Ftp.Security == "sftp" ? "SFTP" : "FTP")}", () =>
         {
             Sealed("over FTP");
-            return RemoteCopy.ToFtpAsync(path, settings.Ftp, Surplus, stop);
+            return RemoteCopy.ToFtpAsync(path, OwnFtp(options, settings.Ftp), Surplus, stop);
         });
         await Send(settings.S3.Endpoint.Length > 0, "Cloud storage", "uploaded to cloud storage", () =>
         {
             Sealed("to cloud storage");
-            return RemoteCopy.ToS3Async(path, settings.S3, stop);
+            return RemoteCopy.ToS3Async(path, OwnS3(settings.S3), stop);
         });
         return failed.Count == 0 ? done : throw new IOException(string.Join(" ", failed));
     }
@@ -205,12 +263,31 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
             var taken = DateTime.UtcNow.Ticks;
             var archive = Path.Combine(work, "backup.zip");
             var files = new Dictionary<string, string>();
+            long total = 0, packed = 0;
+            // As CreateEntryFromFile, counting what has gone in.
+            void Add(ZipArchive zip, string path, string name)
+            {
+                var entry = zip.CreateEntry(name);
+                entry.LastWriteTime = File.GetLastWriteTime(path);
+                using var from = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var to = entry.Open();
+                var buffer = new byte[1 << 17];
+                for (int read; (read = from.Read(buffer)) > 0;)
+                {
+                    to.Write(buffer, 0, read);
+                    packed += read;
+                    if (total > 0) Report("Compressing", 25 + (int)(40 * Math.Min(1.0, (double)packed / total)));
+                }
+            }
             using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
             {
                 if (settings.Mailboxes)
                 {
                     var copy = Path.Combine(work, "mail.db");
-                    Snapshot(ServerHost.DatabaseFile(options), copy, options.DatabaseKey);
+                    var source = ServerHost.DatabaseFile(options);
+                    var expected = new FileInfo(source).Length;
+                    Watch("Copying the database", 0, 25, () => Share(copy, expected),
+                        () => Snapshot(source, copy, options.DatabaseKey));
                     using (var db = new SqliteDb(copy, options.DatabaseKey))
                     {
                         maxId = db.Query("SELECT COALESCE(MAX(id),0) FROM messages", r => r.Long(0))[0];
@@ -223,12 +300,14 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
                         }
                         db.Script("PRAGMA journal_mode=DELETE"); // fold the log into the one file that is archived
                     }
-                    zip.CreateEntryFromFile(copy, "database/mail.db");
+                    var linked = CleanupService.LinkFolder(options);
+                    total = new FileInfo(copy).Length + (Directory.Exists(linked) ? Directory.GetFiles(linked).Sum(f => new FileInfo(f).Length) : 0);
+                    Add(zip, copy, "database/mail.db");
                     // Download links for large files: the database knows them, the files are beside it.
                     var links = CleanupService.LinkFolder(options);
                     if (Directory.Exists(links))
                         foreach (var link in Directory.GetFiles(links))
-                            zip.CreateEntryFromFile(link, LinkPrefix + Path.GetFileName(link));
+                            Add(zip, link, LinkPrefix + Path.GetFileName(link));
                     // The database's key, only ever inside a file protected by a passphrase.
                     if (settings.Passphrase.Length > 0 && options.DatabaseKey is { } key) AddKey(zip, key);
                 }
@@ -260,8 +339,12 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
             using (var input = File.OpenRead(archive))
             using (var output = new FileStream(partial, mode))
             {
-                if (settings.Passphrase.Length > 0) BackupCrypto.Encrypt(input, output, settings.Passphrase);
-                else input.CopyTo(output);
+                var length = input.Length;
+                Watch(settings.Passphrase.Length > 0 ? "Encrypting" : "Writing", 65, 75, () => Share(partial, length), () =>
+                {
+                    if (settings.Passphrase.Length > 0) BackupCrypto.Encrypt(input, output, settings.Passphrase);
+                    else input.CopyTo(output);
+                });
             }
             File.Move(partial, target);
 

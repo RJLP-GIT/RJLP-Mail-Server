@@ -4,7 +4,7 @@
     <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>RJLP.MailServer</RootNamespace>
     <AssemblyName>rjlp-mail-server</AssemblyName>
-    <Version>2.0.1</Version>
+    <Version>2.0.2</Version>
     <Copyright>Copyright (C) 2026 Ryan L</Copyright>
     <PackageLicenseExpression>GPL-2.0-or-later</PackageLicenseExpression>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,6 +16,11 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Admin\wwwroot\*" LogicalName="admin/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The emergency recovery program reads backups and databases with the server's own code. -->
+    <InternalsVisibleTo Include="RJLP-Mail-Emergency-Recovery" />
   </ItemGroup>
 
   <ItemGroup>

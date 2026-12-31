@@ -47,6 +47,13 @@ while [ $# -gt 0 ]; do
 done
 
 fail() { echo "$*" >&2; exit 1; }
+# A bar for each step, as lines of their own so that a log reads the same.
+steps=6
+step() {
+  local filled=$(($1 * 24 / steps)) bar
+  bar="$(printf '%*s' "$filled" '' | tr ' ' '#')"
+  printf '[%-24s] %d/%d %s\n' "$bar" "$1" "$steps" "$2"
+}
 [ "$(id -u)" -eq 0 ] || fail "Run as root (sudo)."
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -189,6 +196,7 @@ else
   [ -n "$prebuilt" ] || command -v dotnet >/dev/null || fail "Install the .NET 9 SDK and SQLite, then rerun."
 fi
 
+step 1 "Checking this computer"
 id rjlp-mail >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin rjlp-mail
 
 case "$(uname -m)" in
@@ -199,6 +207,7 @@ esac
 
 # ---- keep what is there ----
 
+step 2 "Stopping the service and keeping a copy of the program and data"
 # Stop a running service so that its files can be replaced.
 systemctl stop rjlp-mail-server 2>/dev/null || true
 
@@ -267,6 +276,7 @@ fi
 
 # ---- install ----
 
+step 3 "Copying the program files"
 install -d -m 0755 -o root -g root "$base"
 # The program belongs to root so that the service cannot change it.
 if [ -n "$prebuilt" ]; then
@@ -284,6 +294,7 @@ if [ "$moves_config" = 1 ] || [ "$moves_data" = 1 ]; then
   "$app/rjlp-mail-server" --config "$old_config" move "$config_dir" "$data"
 fi
 
+step 4 "Setting up the service and permissions"
 # The web administration interface saves settings, so the service owns the configuration folder.
 install -d -m 0750 -o rjlp-mail -g rjlp-mail "$config_dir"
 if [ ! -f "$config" ]; then
@@ -324,11 +335,13 @@ sed -e "s#^ExecStart=.*#ExecStart=$app/rjlp-mail-server --config $config serve#"
 chmod 0644 "$unit"
 systemctl daemon-reload
 
+step 5 "Preparing the database"
 # A database from 1.x is encrypted here, as the service's account, where errors can be seen.
 if command -v runuser >/dev/null; then
   runuser -u rjlp-mail -- "$app/rjlp-mail-server" --config "$config" prepare
 fi
 
+step 6 "Starting the server and finishing"
 if [ "$was_running" = 1 ]; then
   # It was in use, so start the new version and make sure it answers.
   systemctl start rjlp-mail-server
