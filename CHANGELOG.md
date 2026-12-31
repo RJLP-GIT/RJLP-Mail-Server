@@ -4,11 +4,28 @@ Each release takes its notes from its own section here, so add one before taggin
 
 ## 2.0.1
 
-Fixes for upgrading from 1.x, and more colour. Use this instead of 2.0.0.
+Several mail domains on one server, each kept completely apart, with encrypted databases, more colour and a
+reliable upgrade from 1.x. Replaces 2.0.0.
 
-**Upgrading from 1.x encrypts your mail database.** Make a backup first. Afterwards save the recovery key (*Access →
-Sites → Recovery key*) and, once you are satisfied, delete `mail.db.before-encryption` and the installer's
-`before-upgrade` copy. Sites, encryption and backups are described under 2.0.0.
+**Confirmed working:** upgrading from 1.x, upgrading a Docker installation, and new installations.
+
+### Before you upgrade
+
+**The upgrade encrypts your mail database.**
+
+1. Make a backup first.
+2. At its first start the server encrypts the database and leaves an unencrypted copy beside it,
+   `mail.db.before-encryption`, in the data folder. Once you are satisfied, delete that copy, and the unencrypted
+   copy the installer keeps of the data from before the upgrade (`before-upgrade`, or the backup folder you chose).
+3. Get the recovery key, from *Access → Sites → Recovery key* or with `rjlp-mail-server sites keys`, and keep it
+   somewhere away from the server.
+
+**Going back to 1.x:** version 1.x cannot read an encrypted database. Stop the server, copy
+`mail.db.before-encryption` over `mail.db`, delete `mail.db-wal` and `mail.db-shm`, then install the old version.
+Do the same if the installer puts the old version back after a failed upgrade and it does not start. Mail received
+after the upgrade is not in that copy.
+
+**Scripts that download backups:** `GET /backups/{name}` now refuses a backup without a passphrase (see Backups).
 
 ### Fixed
 
@@ -37,32 +54,6 @@ Sites → Recovery key*) and, once you are satisfied, delete `mail.db.before-enc
 ### Added
 
 - Command `prepare`: encrypts a database from 1.x while the server is stopped. The installers run it for you.
-
-### If a 2.0.0 upgrade failed for you
-
-Nothing needs cleaning up first. Run the 2.0.1 installer. A `mail.db.encrypting` file left in the data folder is
-replaced during the upgrade.
-
-
-Several mail domains on one server, each kept completely apart, with encrypted databases.
-
-### Before you upgrade
-
-**The upgrade encrypts your mail database.**
-
-1. Make a backup first.
-2. At its first start the server encrypts the database and leaves an unencrypted copy beside it,
-   `mail.db.before-encryption`, in the data folder. Once you are satisfied, delete that copy, and the unencrypted
-   copy the installer keeps of the data from before the upgrade (`before-upgrade`, or the backup folder you chose).
-3. Get the recovery key, from *Access → Sites → Recovery key* or with `rjlp-mail-server sites keys`, and keep it
-   somewhere away from the server.
-
-**Going back to 1.x:** version 1.x cannot read an encrypted database. Stop the server, copy
-`mail.db.before-encryption` over `mail.db`, delete `mail.db-wal` and `mail.db-shm`, then install the old version.
-Do the same if the installer puts the old version back after a failed upgrade and it does not start. Mail received
-after the upgrade is not in that copy.
-
-**Scripts that download backups:** `GET /backups/{name}` now refuses a backup without a passphrase (see Backups).
 
 ### Sites: several domains on one server
 
@@ -123,10 +114,17 @@ after the upgrade is not in that copy.
 - Added SQLite3 Multiple Ciphers (MIT) and System.Security.Cryptography.ProtectedData (MIT); see
   `THIRD-PARTY-NOTICES.txt`.
 
-### Not yet tested
+### If a 2.0.0 upgrade failed for you
 
-- Sites and encryption have been tested on Windows. On Linux and Docker the release build only checks that the
-  server starts and the image builds; try the upgrade on a spare machine first.
+Nothing needs cleaning up first. Run the 2.0.1 installer. A `mail.db.encrypting` file left in the data folder is
+replaced during the upgrade.
+
+
+Several mail domains on one server, each kept completely apart, with encrypted databases.
+
+## 2.0.0
+
+Withdrawn: upgrading from 1.x could fail. Use 2.0.1, which includes everything that was in this version.
 
 ## 1.1.4
 - The booking page has a new look: your logo, company name and colours, a month to pick the day from, and light
