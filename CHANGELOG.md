@@ -1,0 +1,30 @@
+# Changes
+
+Each release takes its notes from its own section here, so add one before tagging a new version.
+
+## 1.1.3
+- Release notes now say what changed, and the Updates page shows them.
+- New HTTP API document, `docs/api.md`.
+- API tokens that may make changes can now remove aliases.
+- Saving a calendar entry, contact, task or note with no data, a message with an empty attachment, or an empty rule is
+  refused with a message instead of a server error. So is asking for the scheduled mail of a mailbox that is not there.
+- The signature template editor no longer shows "false" when there are no mailboxes.
+
+## 1.1.2
+- Licensed as GPL version 2 or later, with a copyright line.
+- The packages include the licences of the libraries they ship.
+
+## 1.1.1
+- ActiveSync 16 and MAPI over HTTP are on by default. A server whose settings were saved earlier keeps its own choice.
+- A mailbox's Devices tab no longer shows "false" under Outlook trace.
+
+## 1.1.0
+- Date and time page, with a check of the server's clock against a time server.
+- A time zone for each mailbox, and a default for everyone.
+- The earlier product name and the migration scripts were removed.
+
+## 1.0.1
+- The Docker package is published with each release.
+
+## 1.0.0
+- First release as RJLP-Mail Server.

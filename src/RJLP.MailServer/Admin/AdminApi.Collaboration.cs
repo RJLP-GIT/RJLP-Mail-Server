@@ -89,11 +89,11 @@ public static partial class AdminApi
             }));
         });
 
-        api.MapPost("/folders/{folderId:long}/items", (long folderId, JsonElement body, HttpContext http, MailStore store, Meetings meetings) =>
-            SaveItem(store, meetings, http, folderId, null, body));
+        api.MapPost("/folders/{folderId:long}/items", (long folderId, JsonElement? body, HttpContext http, MailStore store, Meetings meetings) =>
+            SaveItem(store, meetings, http, folderId, null, body ?? default));
         api.MapPut("/folders/{folderId:long}/items/{itemId:long}",
-            (long folderId, long itemId, JsonElement body, HttpContext http, MailStore store, Meetings meetings) =>
-                SaveItem(store, meetings, http, folderId, itemId, body));
+            (long folderId, long itemId, JsonElement? body, HttpContext http, MailStore store, Meetings meetings) =>
+                SaveItem(store, meetings, http, folderId, itemId, body ?? default));
 
         api.MapDelete("/folders/{folderId:long}/items/{itemId:long}", (long folderId, long itemId, HttpContext http, MailStore store, Meetings meetings) =>
         {
@@ -192,6 +192,7 @@ public static partial class AdminApi
         if (Pim(store, folderId) is not { } folder) return Fail("No such folder.", 404);
         var existing = itemId is { } id ? store.GetItem(folder.UserId, id) : null;
         if (itemId is not null && existing?.FolderId != folderId) return Fail("No such item.", 404);
+        if (body.ValueKind != JsonValueKind.Object) return Fail("Some values are missing or not valid.");
         var fields = existing is null ? [] : PimData.Parse(existing.Data);
         var owner = store.GetUser(folder.UserId)!;
         EventForm? meeting = null;

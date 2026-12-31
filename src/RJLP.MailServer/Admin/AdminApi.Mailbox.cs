@@ -209,6 +209,7 @@ public static partial class AdminApi
     /// </summary>
     private static string? Compose(MailStore store, User user, Compose compose, byte[]? draft, MimeMessage message, bool strict)
     {
+        if (compose.Attachments?.Any(a => a is null) == true) throw new ArgumentException("An attachment is not valid.");
         var sender = user.Email;
         if (!string.IsNullOrEmpty(compose.From) && !compose.From.Equals(user.Email, StringComparison.OrdinalIgnoreCase))
         {
@@ -471,6 +472,7 @@ public static partial class AdminApi
         // What the writer has waiting to be sent, and stopping or hurrying one of them.
         api.MapGet("/users/{id:long}/mail/scheduled", (long id, MailStore store) =>
         {
+            if (store.GetUser(id) is null) return Fail("No such mailbox.", 404);
             var outbox = store.FolderOfType(id, FolderType.Outbox).Id;
             return Results.Json(store.Scheduled(id)
                 .Select(s => (Item: s, Message: store.GetMessage(id, s.MessageId)))

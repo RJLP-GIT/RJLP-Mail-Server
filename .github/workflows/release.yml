@@ -81,7 +81,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cat > notes.md <<'NOTES'
+          # What changed comes first: the Updates page of an installed server shows what is above "## Downloads".
+          version="${GITHUB_REF_NAME#v}"
+          changes="$(tr -d '\r' < CHANGELOG.md | awk -v heading="## $version" '$0 == heading { found = 1; next } /^## / { found = 0 } found')"
+          if [ -z "$changes" ]; then echo "CHANGELOG.md has no section for $version."; exit 1; fi
+          printf '## What changed\n\n%s\n\n' "$changes" > notes.md
+          cat >> notes.md <<'NOTES'
+          ## Downloads
+
           | System | File |
           |---|---|
           | Windows 10 / Server 2019 or newer | `...-win-x64.zip` |

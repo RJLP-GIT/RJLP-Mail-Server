@@ -36,6 +36,7 @@ public static class MailRules
     public static void Save(MailStore store, long userId, List<MailRule> rules)
     {
         if (rules.Count > 50) throw new ArgumentException("At most 50 rules.");
+        if (rules.Any(r => r is null)) throw new ArgumentException("A rule is empty.");
         foreach (var rule in rules)
         {
             if ((rule.Name?.Length ?? 0) > 100) throw new ArgumentException("A rule is too long.");

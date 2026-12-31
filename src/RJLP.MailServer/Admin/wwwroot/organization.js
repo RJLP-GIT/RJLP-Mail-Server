@@ -105,7 +105,7 @@ export async function organizationArea(node, { ui, saved }) {
     editing.replaceChildren(h('h3', null, entry.id ? 'Change template' : 'New template'), field('Name', name),
       h('div', { class: 'picks' }, insert), editor.node,
       h('p', { class: 'muted' }, 'Names in braces are filled in for each mailbox. A line whose names are all empty for someone is left out.'),
-      users.length > 0 && h('div', { class: 'actions' }, who, button('Preview', show)), preview,
+      users.length > 0 ? h('div', { class: 'actions' }, who, button('Preview', show)) : '', preview,
       h('div', { class: 'actions' }, button('Save template', () => act(() => api('POST', '/signature-templates',
         { id: entry.id ?? null, name: name.value, html: editor.html() }), 'Template saved.'), 'primary'),
       button('Cancel', () => editing.replaceChildren())));

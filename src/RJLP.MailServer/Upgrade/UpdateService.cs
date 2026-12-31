@@ -55,6 +55,14 @@ public sealed partial class UpdateService(ServerOptions options, ILogger<UpdateS
     /// <summary>Why the last look failed, or null.</summary>
     public string? CheckError => _checked.Error;
 
+    // The part of a release's notes that says what changed, without the list of downloads under it.
+    internal static string Changes(string notes)
+    {
+        var end = notes.IndexOf("## Downloads", StringComparison.Ordinal);
+        if (end >= 0) notes = notes[..end];
+        return notes.Replace("## What changed", "").Trim();
+    }
+
     /// <summary>True for a release newer than what is running.</summary>
     public static bool Newer(Release? release) => release is not null && Version.TryParse(release.Version, out var v) && v > Current;
 
@@ -89,7 +97,7 @@ public sealed partial class UpdateService(ServerOptions options, ILogger<UpdateS
         var assets = root.GetProperty("assets").EnumerateArray()
             .Select(a => (Name: a.GetProperty("name").GetString()!, Url: a.GetProperty("url").GetString()!)).ToList();
         var mine = assets.FirstOrDefault(a => a.Name.EndsWith($"-{Platform}{Extension}", StringComparison.OrdinalIgnoreCase));
-        var notes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "";
+        var notes = Changes(root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "");
         return new Release(version, notes.Length > 8000 ? notes[..8000] : notes, root.GetProperty("html_url").GetString()!,
             mine.Name, mine.Url, assets.FirstOrDefault(a => a.Name == "SHA256SUMS").Url);
     }

@@ -23,7 +23,7 @@ public static partial class AdminApi
     private static partial Regex ReadingCalls();
 
     [GeneratedRegex(@"^(POST /api/(users|groups|users/\d+/aliases)|PUT /api/(users/\d+|users/\d+/(shares|profile)|groups/\d+)" +
-                    @"|DELETE /api/(users/\d+|users/\d+/(aliases/[^/]+|shares/\d+)|groups/\d+))$")]
+                    @"|DELETE /api/(aliases|users/\d+|users/\d+/shares/\d+|groups/\d+))$")]
     private static partial Regex ManagingCalls();
 
     private static List<ApiToken> ApiTokens(MailStore store) =>
