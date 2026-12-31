@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 1.1.4.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 2.0.0.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 
@@ -451,6 +451,43 @@ administration and webmail. An address in a listed network is allowed whatever i
 `first address,last address,code` such as DB-IP's free *IP to Country Lite* CSV; it is not included. Saving is
 refused if the rules would lock you out. A restart applies them. Phones and mail programs are not affected.
 The server must see people's real addresses, so these limits do not work behind a proxy that hides them.
+
+## Sites and encryption
+
+Every database is encrypted with SQLite3 Multiple Ciphers under its own random 256-bit key. Keys are in `keys`
+beside the configuration file: sealed to the computer with DPAPI on Windows, readable by the service account only
+elsewhere. The data folder or a backup on its own cannot be read.
+
+| What | Where |
+| --- | --- |
+| List of further sites | `sites.json` beside the configuration |
+| A further site's database, settings (`site.json`), certificate, logs and backups | `sites/<id>/` in the data folder |
+| Keys | `keys/main.key` and `keys/<id>.key` beside the configuration |
+
+Only the database is encrypted. Certificates, logs and the configuration are protected by file permissions, and a
+backup without a passphrase holds them in the clear; such a backup asks for a password when downloaded.
+
+A further site runs every service over its own folder and opens no ports. Web requests are routed by host name (and,
+for phones set up with the first site's name, by the sign-in address), TLS certificates by the name the program asks
+for, incoming mail by the recipient, and IMAP, SMTP submission and ManageSieve by the address signing in. A message
+for two sites is accepted for one and the sender's server is asked to send the other separately. Mail from one site to
+another goes through DNS like mail to any other domain. Upgrades, scanner modules, the clock and listener settings
+belong to the server and are managed from the first site.
+
+**Recovery keys**
+
+    rjlp-mail-server sites keys                       print them
+    rjlp-mail-server sites set-key main <key>         put one back (server stopped)
+
+**Moving to a new computer.** A backup protected by a passphrase, or downloaded with a password, holds the database
+key. Install, stop the server and run `backup restore <file>` for the first site's backup, then for each further
+site's: a site's backup adds the site again. A backup stored without a passphrase holds no key: run
+`sites set-key <main|id> <key>` before restoring it. A backup of the first site does not contain the further sites,
+so schedule backups in each and send a copy off the server.
+
+**What a backup holds.** The database (mail, accounts, contacts, calendars, branding), the settings file,
+certificates and private keys, and the files behind large-file links. Logs, traces and the scanner modules are not
+included.
 
 ## API tokens
 

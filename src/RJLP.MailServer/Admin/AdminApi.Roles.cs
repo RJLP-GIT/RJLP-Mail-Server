@@ -17,8 +17,8 @@ public sealed record RoleEdit(string? Id, string? Name, List<string>? Permission
 /// <summary>Administrator roles, password rules and forced password changes.</summary>
 public static partial class AdminApi
 {
-    private static bool MayCall(MailStore store, string admin, HttpRequest request) => store.AdminRole(admin) == "full" ||
-        AdminPermissions.Allow(Granted(store, admin), request.Method, request.Path.Value ?? "");
+    private static bool MayCall(MailStore store, string admin, HttpRequest request) => store.AdminRole(admin) is var role && role == "full" ||
+        role == "sitekeeper" && Keeper.IsMatch($"{request.Method} {request.Path.Value}") || role != "sitekeeper" && AdminPermissions.Allow(Granted(store, admin), request.Method, request.Path.Value ?? "");
 
     // What an administrator's role holds. A role that no longer exists holds nothing.
     private static List<string> Granted(MailStore store, string admin)

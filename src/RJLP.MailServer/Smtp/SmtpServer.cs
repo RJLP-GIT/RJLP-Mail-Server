@@ -12,7 +12,7 @@ namespace RJLP.MailServer.Smtp;
 /// requires authentication and may send anywhere.
 /// </summary>
 public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery delivery, Authenticator auth,
-    CertificateProvider certificates, InboundFilter filter, Gatekeeper gatekeeper, ILogger<SmtpServer> log) : IHostedService
+    CertificateProvider certificates, InboundFilter filter, Gatekeeper gatekeeper, Sites.SiteHost sites, ILogger<SmtpServer> log) : IHostedService
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly List<TcpListener> _listeners = [];
@@ -27,6 +27,8 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _slots = new SemaphoreSlim(options.Smtp.MaxConnections);
+        // A further site listens through the first, which hands it the connections that are its own.
+        if (options.IsSite) return Task.CompletedTask;
         Port = Listen(options.Smtp.Port, submission: false);
         SubmissionPort = Listen(options.Smtp.SubmissionPort, submission: true);
         return Task.CompletedTask;
@@ -96,6 +98,8 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
     private sealed class Session(SmtpServer server, TcpClient client, bool submission)
     {
         private const int MaxLine = 4096, MaxRecipients = 100;
+        // The first site's receiver took the connection; "server" becomes another site's once it is known whose it is.
+        private readonly SmtpServer _listener = server;
         private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(5);
 
         private Stream _stream = client.GetStream();
@@ -162,7 +166,10 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                             handshake.CancelAfter(TimeSpan.FromSeconds(30));
                             try
                             {
-                                await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificateContext = server.Certificates.Context }, handshake.Token);
+                                await ssl.AuthenticateAsServerAsync((_, hello, _, _) => ValueTask.FromResult(new SslServerAuthenticationOptions
+                                {
+                                    ServerCertificateContext = _listener.Sites.Certificate(hello.ServerName, _listener.Certificates)
+                                }), null, handshake.Token);
                             }
                             catch (Exception ex) when (ex is System.Security.Authentication.AuthenticationException or IOException or OperationCanceledException)
                             {
@@ -210,6 +217,7 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
 
         private void Reset()
         {
+            if (_user is null) server = _listener;
             _sender = null;
             _recipients.Clear();
         }
@@ -239,9 +247,11 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
             }
             catch (FormatException) { await ErrorAsync("501 5.5.2 Invalid response", ct); return; }
 
+            server = _listener.For(login);
             _user = server.Auth.Authenticate(login, password, _remote, Protocol.Smtp);
             if (_user is null)
             {
+                server = _listener;
                 await Task.Delay(1000, ct);
                 await ErrorAsync("535 5.7.8 Authentication failed", ct);
             }
@@ -336,6 +346,13 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                 return;
             }
             if (_recipients.Count >= MaxRecipients) { await ErrorAsync("452 4.5.3 Too many recipients", ct); return; }
+            // Incoming mail goes to the recipient's site. One delivery serves one site: the rest are asked for again.
+            if (_user is null && _listener.For(address) is var target && target != server)
+            {
+                if (_recipients.Count > 0) { await ReplyAsync("452 4.5.3 Send this recipient separately", ct); return; }
+                if (target.Store.IpRule(_remote) == false) { await ErrorAsync("554 5.7.1 Connections from this address are not accepted", ct); return; }
+                server = target;
+            }
             var mailbox = server.Delivery.Mailbox(address);
             if (mailbox is not null && server.Store.IsOverQuota(mailbox))
             {
@@ -498,6 +515,10 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
     private ServerOptions Options => options;
     private InboundFilter Filter => filter;
     private MailStore Store => store;
+    private Sites.SiteHost Sites => sites;
+
+    // The receiver of the site an address belongs to.
+    private SmtpServer For(string address) => sites.ForAddress(address).Get<SmtpServer>();
     private Gatekeeper Gatekeeper => gatekeeper;
     private Delivery Delivery => delivery;
     private Authenticator Auth => auth;

@@ -11,7 +11,7 @@ namespace RJLP.MailServer.Imap;
 /// IMAP. Port 143 requires STARTTLS before signing in; port 993 is TLS from the start.
 /// </summary>
 public sealed class ImapServer(ServerOptions options, MailStore store, Authenticator auth, CertificateProvider certificates,
-    ChangeNotifier notifier, ILogger<ImapServer> log) : IHostedService
+    ChangeNotifier notifier, Sites.SiteHost sites, ILogger<ImapServer> log) : IHostedService
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly List<TcpListener> _listeners = [];
@@ -26,6 +26,7 @@ public sealed class ImapServer(ServerOptions options, MailStore store, Authentic
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _slots = new SemaphoreSlim(options.Imap.MaxConnections);
+        if (options.IsSite) return Task.CompletedTask;
         Port = Listen(options.Imap.Port, implicitTls: false);
         TlsPort = Listen(options.Imap.TlsPort, implicitTls: true);
         return Task.CompletedTask;
@@ -66,7 +67,7 @@ public sealed class ImapServer(ServerOptions options, MailStore store, Authentic
                 try
                 {
                     using (client)
-                        await new ImapSession(options, store, auth, certificates, notifier, client, log).RunAsync(implicitTls, _stop.Token);
+                        await new ImapSession(options, store, auth, certificates, notifier, client, log, sites).RunAsync(implicitTls, _stop.Token);
                 }
                 catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or FormatException
                                                or System.Security.Authentication.AuthenticationException)

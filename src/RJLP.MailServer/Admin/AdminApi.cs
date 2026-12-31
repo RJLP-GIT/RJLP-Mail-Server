@@ -37,7 +37,7 @@ public static partial class AdminApi
 {
     /// <summary>Set on connections accepted by the administration listener.</summary>
     public const string ConnectionMarker = "rjlp-mail-admin";
-    private const string Cookie = "__Host-rjlp-mail-admin";
+    internal const string Cookie = "__Host-rjlp-mail-admin";
     private const string RequestHeader = "X-Admin-Request";
 
     private static string TokenFile(ServerOptions o) => Path.Combine(o.DataDirectory, "admin-setup-token.txt");
@@ -96,7 +96,8 @@ public static partial class AdminApi
             // A script's token. No web page can send one, so the header below is not asked of it.
             var bearer = http.Request.Headers.Authorization.ToString();
             if (bearer.StartsWith("Bearer " + TokenPrefix, StringComparison.Ordinal))
-                return CheckToken(http, bearer[7..]) ?? await Guarded(context, next);
+                return RefusedInSite(http.RequestServices.GetRequiredService<ServerOptions>(), null, http.Request.Path) is { } wholeServer
+                    ? Fail(wholeServer, 403) : CheckToken(http, bearer[7..]) ?? await Guarded(context, next);
             // A cross-site page cannot add a custom header without a CORS preflight, which is never granted.
             if (!HttpMethods.IsGet(http.Request.Method) && !http.Request.Headers.ContainsKey(RequestHeader))
                 return Results.StatusCode(403);
@@ -105,13 +106,17 @@ public static partial class AdminApi
                     "/api/oidc/start" or "/api/oidc/callback") &&
                 http.RequestServices.GetRequiredService<AdminSessions>().Find(http.Request.Cookies[Cookie]) is null)
                 return Results.StatusCode(401);
-            if (http.RequestServices.GetRequiredService<AdminSessions>().Find(http.Request.Cookies[Cookie]) is { } admin &&
+            var who = http.RequestServices.GetRequiredService<AdminSessions>().Find(http.Request.Cookies[Cookie]);
+            if (RefusedInSite(http.RequestServices.GetRequiredService<ServerOptions>(), who, http.Request.Path) is { } elsewhere)
+                return Fail(elsewhere, 403);
+            if (who is { } admin &&
                 !MayCall(http.RequestServices.GetRequiredService<MailStore>(), admin, http.Request))
                 return Fail("Your administrator role does not allow this.", 403);
             return await Guarded(context, next);
         });
 
         MapSession(api);
+        MapSites(api);
         MapRoles(api);
         MapSingleSignOn(api);
         MapTokens(api);
@@ -162,7 +167,7 @@ public static partial class AdminApi
     }
 
     // Only the files each interface needs; the webmail never serves the administration script.
-    private static readonly string[] AdminFiles = ["index.html", "app.js", "restore.js", "passkeys.js", "modules.js", "upgrade.js", "migration.js", "organization.js", "home.js", "access.js", "app.css", "ui.js", "mailbox.js", "pim.js", "personal.js", "compose.js", "calendar.js", "frame.js", "webmail.css", "themes.css"];
+    private static readonly string[] AdminFiles = ["index.html", "app.js", "restore.js", "passkeys.js", "modules.js", "upgrade.js", "migration.js", "organization.js", "home.js", "access.js", "sites.js", "app.css", "ui.js", "mailbox.js", "pim.js", "personal.js", "compose.js", "calendar.js", "frame.js", "webmail.css", "themes.css"];
     private static readonly string[] WebmailFiles = ["webmail.html", "webmail.js", "passkeys.js", "composer.js", "webmail.css", "themes.css", "app.css", "ui.js", "mailbox.js", "pim.js", "personal.js", "compose.js", "calendar.js", "frame.js",
         "manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png"];
 
@@ -237,8 +242,15 @@ public static partial class AdminApi
             var oidc = http.RequestServices.GetRequiredService<ServerOptions>().Oidc;
             var sso = oidc is { Enabled: true, Admins.Count: > 0 } ? oidc.ButtonText : null;
             var role = name is null ? null : store.AdminRole(name);
-            return Results.Json(new { name, sso, setupRequired = !store.HasAdmins(), totp, organization = Brand(store), role,
-                roleName = name is null ? null : RoleName(store, role), permissions = name is null ? null : Granted(store, name) });
+            var options = http.RequestServices.GetRequiredService<ServerOptions>();
+            var super = name?.StartsWith(AdminSessions.Super, StringComparison.Ordinal) == true;
+            // A full administrator of the first site is the super administrator.
+            var mayChooseSites = super || name is not null && !options.IsSite && role == "full";
+            var site = options.IsSite ? new { id = options.SiteId, domain = options.Domains[0], locked = store.PrivacyLocked } : null;
+            return Results.Json(new { name = super ? name![AdminSessions.Super.Length..] : name, sso, setupRequired = !store.HasAdmins(), totp,
+                organization = Brand(store), role, site, superAdmin = mayChooseSites,
+                roleName = name is null ? null : role == "sitekeeper" ? "Super administrator (manage only)" : RoleName(store, role),
+                permissions = name is null ? null : Granted(store, name) });
         });
 
         api.MapPost("/setup", (Credentials c, HttpContext http, AdminSessions sessions, MailStore store, ServerOptions options) =>
@@ -426,7 +438,7 @@ public static partial class AdminApi
 
     private static void MapSystem(RouteGroupBuilder api)
     {
-        api.MapGet("/dashboard", (ServerOptions options, MailStore store, CertificateProvider certificates, AdminControl control, Upgrade.UpdateService updates, ClockCheck clock) =>
+        api.MapGet("/dashboard", async (HttpContext http, ServerOptions options, MailStore store, CertificateProvider certificates, AdminControl control, Upgrade.UpdateService updates, ClockCheck clock) =>
         {
             var users = store.Users();
             var usage = users.Select(u => store.Usage(u.Id)).ToList();
@@ -440,6 +452,8 @@ public static partial class AdminApi
                 devices = users.Sum(u => store.Devices(u.Id).Count),
                 queued = store.QueueSummary().Count,
                 certificateExpires = certificates.Leaf.NotAfter.ToUniversalTime(),
+                // The computer belongs to the first site; a further one is told nothing about it.
+                system = options.IsSite ? null : await SystemInfo.ReadAsync(options, http.RequestAborted),
                 advice = Advice(options, store, certificates, updates.Latest, clock.Problem)
             });
         });
@@ -657,6 +671,9 @@ public static partial class AdminApi
         Check(next.Addresses.CatchAll.All(r => System.Text.RegularExpressions.Regex.IsMatch(r, @"^[^@=\s]+=[^@=\s]+@[^@=\s]+$")),
             "Give each catch-all as domain=mailbox, such as example.com=info@example.com.");
         Check(next.Monitoring.Token.Length is 0 or >= 20, "Make the monitoring token at least 20 characters.");
+        next.Monitoring.PublicAddressUrl = next.Monitoring.PublicAddressUrl.Trim();
+        Check(next.Monitoring.PublicAddressUrl.Length == 0 || Uri.TryCreate(next.Monitoring.PublicAddressUrl, UriKind.Absolute, out var asked) &&
+            asked.Scheme == Uri.UriSchemeHttps, "The public address service must be an https address, or empty.");
         Check(next.Filtering.Blocklists.All(z => System.Text.RegularExpressions.Regex.IsMatch(z, @"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")), "Give blocklists as names such as zen.spamhaus.org.");
         Check(next.Filtering.QuotaWarningPercent is >= 0 and <= 100, "The quota warning must be 0 to 100 percent.");
         Check(next.Webmail.SetupChances is >= 1 and <= 20, "Webmail setup chances must be 1 to 20.");
@@ -733,7 +750,10 @@ public static partial class AdminApi
         if (!options.Security.RequireProvisioning) Add("warning", "security", "Provisioning is off, so phones cannot be remotely wiped.");
         if (!IPAddress.TryParse(options.Admin.Address, out var admin) || !IPAddress.IsLoopback(admin))
             Add("warning", "network", "This administration page is reachable from the network. Restrict it with a firewall.");
-        Add("info", "dns", "This server does not filter spam or check SPF, DKIM or DMARC on incoming mail.");
+        if (options.Filtering.SpamScannerUrl.Length == 0)
+            Add("info", options.IsSite ? "settings" : "modules", options.Filtering.SenderChecks == SenderCheckMode.Off
+                ? "Spam Scanner is not set up, and SPF, DKIM and DMARC checks are off: incoming mail is not filtered for spam."
+                : "Spam Scanner is not set up, so incoming mail is not filtered for spam. SPF, DKIM and DMARC are still checked.");
         return list;
     }
 

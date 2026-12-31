@@ -3,6 +3,7 @@ using RJLP.MailServer.Admin;
 using RJLP.MailServer.Calendaring;
 using RJLP.MailServer.Eas;
 using RJLP.MailServer.Mail;
+using RJLP.MailServer.Sites;
 using RJLP.MailServer.Smtp;
 using RJLP.MailServer.Storage;
 using Microsoft.AspNetCore.Connections.Features;
@@ -35,11 +36,12 @@ public static class ServerHost
         builder.Logging.AddFilter<LogBuffer>("Microsoft", LogLevel.Warning);
         // Failed TLS handshakes are what explains a program that "cannot connect", so those are kept at Debug.
         builder.Logging.AddFilter<LogBuffer>("Microsoft.AspNetCore.Server.Kestrel.Https", LogLevel.Debug);
+        SiteHost? named = null;
         var tls = new TlsHandshakeCallbackOptions
         {
-            OnConnection = _ => ValueTask.FromResult(new System.Net.Security.SslServerAuthenticationOptions
+            OnConnection = c => ValueTask.FromResult(new System.Net.Security.SslServerAuthenticationOptions
             {
-                ServerCertificateContext = certificates.Context
+                ServerCertificateContext = (named?.ForHost(c.ClientHelloInfo.ServerName)?.Get<CertificateProvider>() ?? certificates).Context
             })
         };
         builder.WebHost.UseKestrelHttpsConfiguration();
@@ -68,15 +70,111 @@ public static class ServerHost
         });
 
         var services = builder.Services;
+        AddServices(services, options, certificates, logs, control: null);
+        // Filled in once the first site's services exist; every site can ask it which site an address belongs to.
+        SiteHost sites = null!;
+        sites = new SiteHost(options, site => SiteServices(site, sites));
+        services.AddSingleton(sites);
+        named = sites;
+        var app = builder.Build();
+        app.Lifetime.ApplicationStopped.Register(logs.CloseFile);
+        sites.Load(app.Services, app.Logger);
+        app.Lifetime.ApplicationStopping.Register(() => sites.DisposeAsync().AsTask().GetAwaiter().GetResult());
+        app.Use((HttpContext http, RequestDelegate next) => SiteRouting.InvokeAsync(http, next, sites));
+        app.Use(LogRequestsAsync);
+        app.Use((HttpContext http, RequestDelegate next) =>
+        {
+            TraceOrigin.From(http.Connection.RemoteIpAddress);
+            return next(http);
+        });
+        app.Use((HttpContext http, RequestDelegate next) => http.RequestServices.GetRequiredService<Mapi.MapiTrace>().Invoke(http, next));
+        AdminApi.Map(app);
+        // For uptime monitors: answers 200 while the server can read its database and has room to write. Says no more.
+        app.MapMethods("/healthz", ["GET", "HEAD"], (MailStore store, ServerOptions options) => Healthy(store, options)
+            ? Results.Text("ok") : Results.Text("unavailable", statusCode: 503));
+        // The links of the junk summary. Opening one only asks; mail programs and scanners follow links by themselves.
+        app.MapGet("/calendars/{token}.ics", (string token, CalendarFeeds feeds, HttpContext http) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return feeds.Export(token) is { } text ? Results.Text(text, "text/calendar; charset=utf-8") : Results.NotFound();
+        });
+
+        BookingSite.Map(app);
+        PasswordResetSite.Map(app);
+        MetricsSite.Map(app);
+
+        app.MapGet("/junk/release/{user:long}/{message:long}/{code}", (long user, long message, string code, HttpContext http, JunkDigest digest) =>
+            digest.Find(user, message, code) is { } found
+                ? PublicPage.Show(http, "Move to Inbox", $"<p>From: {PublicPage.E(found.From)}<br>Subject: {PublicPage.E(found.Subject)}</p>" +
+                    "<form method=\"post\"><button>Move to my Inbox</button></form>")
+                : PublicPage.Show(http, "Not found", "<p>That message is no longer in Junk Email.</p>", 404));
+        app.MapPost("/junk/release/{user:long}/{message:long}/{code}", (long user, long message, string code, HttpContext http, JunkDigest digest) =>
+            digest.Release(user, message, code)
+                ? PublicPage.Show(http, "Moved", "<p>The message is in your Inbox.</p>")
+                : PublicPage.Show(http, "Not found", "<p>That message is no longer in Junk Email.</p>", 404));
+        const string eas = "/Microsoft-Server-ActiveSync";
+        app.MapMethods(eas, ["OPTIONS"], (HttpContext http, EasEndpoint endpoint) => endpoint.OptionsAsync(http));
+        app.MapPost(eas, (HttpContext http, EasEndpoint endpoint) => endpoint.PostAsync(http));
+        // Used when the plain HTTP listener is on the challenge port; otherwise AcmeService listens itself.
+        app.MapGet(Mail.MtaSts.Path, (HttpContext http, ServerOptions options) =>
+            http.Request.Host.Host.StartsWith("mta-sts.", StringComparison.OrdinalIgnoreCase) && Mail.MtaSts.Policy(options) is { } policy
+                ? Results.Text(policy, "text/plain") : Results.NotFound());
+        app.MapGet("/.well-known/acme-challenge/{token}", (string token, Acme.AcmeService acme) =>
+            acme.Answer(token) is { } answer ? Results.Text(answer) : Results.NotFound());
+        foreach (var path in new[] { "/mail/config-v1.1.xml", "/.well-known/autoconfig/mail/config-v1.1.xml" })
+            app.MapGet(path, (ServerOptions options) => ClientSetup.Thunderbird(options) is { } xml ? Results.Text(xml, "text/xml") : Results.NotFound());
+        // Programs post their request; a browser, or someone checking the address, gets an answer that says it is there.
+        // Files sent as links, and the page that tells someone how to add their mailbox to a phone.
+        app.MapMethods("/files/{token}/{*name}", ["GET", "HEAD"], (string token, HttpContext http, MailStore store, ServerOptions options) =>
+            AdminApi.Download(token, http, store, options));
+        app.MapGet("/setup", (HttpContext http, string? email, ServerOptions options) => DeviceSetup.Page(http, email, options));
+        app.MapGet("/setup/iphone.mobileconfig", (string? email, ILoggerFactory logs, ServerOptions options, CertificateProvider certificates) =>
+            DeviceSetup.Profile(email, options, certificates, logs));
+        app.MapGet("/autodiscover/autodiscover.xml", (HttpContext http, ServerOptions options) => http.Request.IsHttps
+            ? Results.Text(Autodiscover.Invalid, "text/xml")
+            // Outlook tries plain HTTP to be told where the secure address is.
+            : Results.Redirect($"https://{http.Request.Host.Host}{(options.Http.HttpsPort is 443 or <= 0 ? "" : ":" + options.Http.HttpsPort)}/autodiscover/autodiscover.xml"));
+        app.MapPost("/autodiscover/autodiscover.xml", (HttpContext http, Authenticator auth, ServerOptions options) =>
+            Autodiscover.HandleAsync(http, options, auth));
+        foreach (var path in new[] { Mapi.MapiEndpoint.MailboxPath, Mapi.MapiEndpoint.AddressBookPath })
+            app.Map(path + "/{**rest}", (HttpContext http, Mapi.MapiEndpoint mapi) => mapi.HandleAsync(http));
+        app.MapPost(Mapi.ExchangeWebServices.Path, (HttpContext http, Authenticator auth, MailStore store, ServerOptions options) =>
+            Mapi.ExchangeWebServices.HandleAsync(http, options, auth, store));
+        app.MapMethods("/OAB/{list}/{file}", ["GET", "HEAD"], (string list, string file, HttpContext http, Authenticator auth, MailStore store, ServerOptions options) =>
+            Mapi.OfflineAddressBook.HandleAsync(http, options, auth, store, list, file));
+        app.MapMethods("/dav/{**path}", Dav.DavEndpoint.Methods, (HttpContext http, Dav.DavEndpoint dav) => dav.HandleAsync(http));
+        // How CalDAV and CardDAV clients find the address above from a server name alone (RFC 6764).
+        foreach (var path in new[] { "/.well-known/caldav", "/.well-known/carddav" })
+            app.MapMethods(path, Dav.DavEndpoint.Methods, () => Results.Redirect("/dav/", permanent: true, preserveMethod: true));
+        return app;
+    }
+
+    // Everything one site needs. The first site's live in the web application; each further site has a set of its own.
+    private static void AddServices(IServiceCollection services, ServerOptions options, CertificateProvider certificates, LogBuffer logs,
+        AdminControl? control)
+    {
         services.AddSingleton(options);
         services.AddSingleton(certificates);
         services.AddSingleton(logs);
         services.AddSingleton<AdminSessions>();
         services.AddSingleton<WebmailSessions>();
-        services.AddSingleton<AdminControl>();
+        if (control is null) services.AddSingleton<AdminControl>();
+        else services.AddSingleton(control);
         services.AddSingleton<Acme.AcmeService>();
         services.AddHostedService(p => p.GetRequiredService<Acme.AcmeService>());
-        services.AddSingleton(_ => new MailStore(DatabaseFile(options)) { RecoveryDays = options.Filtering.RecoverableDays });
+        services.AddSingleton(p =>
+        {
+            var store = new MailStore(DatabaseFile(options), options.DatabaseKey) { RecoveryDays = options.Filtering.RecoverableDays };
+            var sites = p.GetService<SiteHost>();
+            store.AddressRefused = address =>
+            {
+                var domain = address[(address.LastIndexOf('@') + 1)..];
+                if (options.IsSite)
+                    return options.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase) ? null : $"This site's addresses end in @{options.Domains[0]}.";
+                return sites?.ForDomain(domain) is { Id.Length: > 0 } ? $"@{domain} belongs to another site." : null;
+            };
+            return store;
+        });
         services.AddSingleton<DnsLookup>();
         services.AddSingleton<ArcSealing>();
         services.AddSingleton<TlsReporting>();
@@ -99,7 +197,8 @@ public static class ServerHost
         services.AddSingleton<Antivirus>();
         services.AddSingleton<ModuleControl>();
         services.AddSingleton<Upgrade.UpdateService>();
-        services.AddHostedService(p => p.GetRequiredService<Upgrade.UpdateService>());
+        // Upgrades and the clock are matters of the whole server.
+        if (!options.IsSite) services.AddHostedService(p => p.GetRequiredService<Upgrade.UpdateService>());
         services.AddSingleton<Delivery>();
         services.AddSingleton<Calendaring.Meetings>();
         services.AddSingleton<Backup.BackupService>();
@@ -129,7 +228,7 @@ public static class ServerHost
         services.AddHostedService(p => p.GetRequiredService<SmtpServer>());
         services.AddHostedService<OutboundWorker>();
         services.AddSingleton<ClockCheck>();
-        services.AddHostedService(p => p.GetRequiredService<ClockCheck>());
+        if (!options.IsSite) services.AddHostedService(p => p.GetRequiredService<ClockCheck>());
         services.AddSingleton<AlertService>();
         services.AddHostedService(p =>
         {
@@ -156,74 +255,41 @@ public static class ServerHost
         services.AddHostedService(p => p.GetRequiredService<FollowUps>());
         services.AddSingleton<ScheduledSender>();
         services.AddHostedService(p => p.GetRequiredService<ScheduledSender>());
+    }
 
-        var app = builder.Build();
-        app.Lifetime.ApplicationStopped.Register(logs.CloseFile);
-        app.Use(LogRequestsAsync);
-        app.Use((HttpContext http, RequestDelegate next) =>
+    private static IServiceProvider SiteServices(ServerOptions options, SiteHost sites)
+    {
+        var logs = new LogBuffer { Folder = Path.Combine(options.DataDirectory, "logs"), KeepDays = options.Logging?.KeepDays ?? 14 };
+        if (Enum.TryParse<LogLevel>(options.Logging?.Level, true, out var level) && LogBuffer.Levels.Contains(level)) logs.Level = level;
+        var services = new ServiceCollection();
+        services.AddLogging(b =>
         {
-            TraceOrigin.From(http.Connection.RemoteIpAddress);
-            return next(http);
+            b.SetMinimumLevel(LogLevel.Information);
+            b.AddConsole();
+            b.AddProvider(logs);
+            b.AddFilter<LogBuffer>(null, LogLevel.Trace);
+            b.AddFilter<LogBuffer>("Microsoft", LogLevel.Warning);
         });
-        app.Use(app.Services.GetRequiredService<Mapi.MapiTrace>().Invoke);
-        AdminApi.Map(app);
-        // For uptime monitors: answers 200 while the server can read its database and has room to write. Says no more.
-        app.MapMethods("/healthz", ["GET", "HEAD"], (MailStore store) => Healthy(store, options)
-            ? Results.Text("ok") : Results.Text("unavailable", statusCode: 503));
-        // The links of the junk summary. Opening one only asks; mail programs and scanners follow links by themselves.
-        app.MapGet("/calendars/{token}.ics", (string token, CalendarFeeds feeds, HttpContext http) =>
-        {
-            http.Response.Headers.CacheControl = "no-store";
-            return feeds.Export(token) is { } text ? Results.Text(text, "text/calendar; charset=utf-8") : Results.NotFound();
-        });
+        services.AddSingleton(sites);
+        AddServices(services, options, new CertificateProvider(options), logs, sites.Main.Get<AdminControl>());
+        // The ports, the clock and upgrades are the server's: a site asks the first one about them.
+        services.AddSingleton(_ => sites.Main.Get<ClockCheck>());
+        services.AddSingleton(_ => sites.Main.Get<Upgrade.UpdateService>());
+        services.AddSingleton(p => ActivatorUtilities.CreateInstance<ConnectionTest>(p, sites.Main.Get<Imap.ImapServer>(),
+            sites.Main.Get<SmtpServer>(), sites.Main.Get<Microsoft.AspNetCore.Hosting.Server.IServer>()));
+        var provider = services.BuildServiceProvider();
+        var sessions = provider.GetRequiredService<AdminSessions>();
+        // The super administrator's sign-in to the first site counts here too.
+        sessions.Elsewhere = token => sites.Main.Get<AdminSessions>().Find(token) is { } name &&
+            sites.Main.Get<MailStore>().AdminRole(name) == "full" ? AdminSessions.Super + name : null;
+        return provider;
+    }
 
-        BookingSite.Map(app);
-        PasswordResetSite.Map(app, options);
-        MetricsSite.Map(app);
-
-        app.MapGet("/junk/release/{user:long}/{message:long}/{code}", (long user, long message, string code, HttpContext http, JunkDigest digest) =>
-            digest.Find(user, message, code) is { } found
-                ? PublicPage.Show(http, "Move to Inbox", $"<p>From: {PublicPage.E(found.From)}<br>Subject: {PublicPage.E(found.Subject)}</p>" +
-                    "<form method=\"post\"><button>Move to my Inbox</button></form>")
-                : PublicPage.Show(http, "Not found", "<p>That message is no longer in Junk Email.</p>", 404));
-        app.MapPost("/junk/release/{user:long}/{message:long}/{code}", (long user, long message, string code, HttpContext http, JunkDigest digest) =>
-            digest.Release(user, message, code)
-                ? PublicPage.Show(http, "Moved", "<p>The message is in your Inbox.</p>")
-                : PublicPage.Show(http, "Not found", "<p>That message is no longer in Junk Email.</p>", 404));
-        const string eas = "/Microsoft-Server-ActiveSync";
-        app.MapMethods(eas, ["OPTIONS"], (HttpContext http, EasEndpoint endpoint) => endpoint.OptionsAsync(http));
-        app.MapPost(eas, (HttpContext http, EasEndpoint endpoint) => endpoint.PostAsync(http));
-        // Used when the plain HTTP listener is on the challenge port; otherwise AcmeService listens itself.
-        app.MapGet(Mail.MtaSts.Path, (HttpContext http) =>
-            http.Request.Host.Host.StartsWith("mta-sts.", StringComparison.OrdinalIgnoreCase) && Mail.MtaSts.Policy(options) is { } policy
-                ? Results.Text(policy, "text/plain") : Results.NotFound());
-        app.MapGet("/.well-known/acme-challenge/{token}", (string token, Acme.AcmeService acme) =>
-            acme.Answer(token) is { } answer ? Results.Text(answer) : Results.NotFound());
-        foreach (var path in new[] { "/mail/config-v1.1.xml", "/.well-known/autoconfig/mail/config-v1.1.xml" })
-            app.MapGet(path, () => ClientSetup.Thunderbird(options) is { } xml ? Results.Text(xml, "text/xml") : Results.NotFound());
-        // Programs post their request; a browser, or someone checking the address, gets an answer that says it is there.
-        // Files sent as links, and the page that tells someone how to add their mailbox to a phone.
-        app.MapMethods("/files/{token}/{*name}", ["GET", "HEAD"], (string token, HttpContext http, MailStore store) =>
-            AdminApi.Download(token, http, store, options));
-        app.MapGet("/setup", (HttpContext http, string? email) => DeviceSetup.Page(http, email, options));
-        app.MapGet("/setup/iphone.mobileconfig", (string? email, ILoggerFactory logs) => DeviceSetup.Profile(email, options, certificates, logs));
-        app.MapGet("/autodiscover/autodiscover.xml", (HttpContext http) => http.Request.IsHttps
-            ? Results.Text(Autodiscover.Invalid, "text/xml")
-            // Outlook tries plain HTTP to be told where the secure address is.
-            : Results.Redirect($"https://{http.Request.Host.Host}{(options.Http.HttpsPort is 443 or <= 0 ? "" : ":" + options.Http.HttpsPort)}/autodiscover/autodiscover.xml"));
-        app.MapPost("/autodiscover/autodiscover.xml", (HttpContext http, Authenticator auth) =>
-            Autodiscover.HandleAsync(http, options, auth));
-        foreach (var path in new[] { Mapi.MapiEndpoint.MailboxPath, Mapi.MapiEndpoint.AddressBookPath })
-            app.Map(path + "/{**rest}", (HttpContext http, Mapi.MapiEndpoint mapi) => mapi.HandleAsync(http));
-        app.MapPost(Mapi.ExchangeWebServices.Path, (HttpContext http, Authenticator auth, MailStore store) =>
-            Mapi.ExchangeWebServices.HandleAsync(http, options, auth, store));
-        app.MapMethods("/OAB/{list}/{file}", ["GET", "HEAD"], (string list, string file, HttpContext http, Authenticator auth, MailStore store) =>
-            Mapi.OfflineAddressBook.HandleAsync(http, options, auth, store, list, file));
-        app.MapMethods("/dav/{**path}", Dav.DavEndpoint.Methods, (HttpContext http, Dav.DavEndpoint dav) => dav.HandleAsync(http));
-        // How CalDAV and CardDAV clients find the address above from a server name alone (RFC 6764).
-        foreach (var path in new[] { "/.well-known/caldav", "/.well-known/carddav" })
-            app.MapMethods(path, Dav.DavEndpoint.Methods, () => Results.Redirect("/dav/", permanent: true, preserveMethod: true));
-        return app;
+    /// <summary>Loads the further sites and runs them for as long as the server runs.</summary>
+    public static async Task StartSitesAsync(WebApplication app)
+    {
+        var sites = app.Services.GetRequiredService<SiteHost>();
+        await sites.StartAsync(app.Lifetime.ApplicationStopping);
     }
 
     private static bool Healthy(MailStore store, ServerOptions options)

@@ -34,6 +34,9 @@ public static class Cli
           admin delete <name>
           admin totp-reset <name>               turn off two-factor sign-in (lost authenticator)
           user export <email> <file.zip>        export mail, contacts, calendars, tasks and notes
+          sites list                            the further sites
+          sites keys                            show the recovery key of every database
+          sites set-key <main|id> <key>         put a recovery key back (stop the server first)
           backup create [--differential]        back up now
           backup list
           backup restore <file> [--only <list>] restore (stop the server first); list is made of
@@ -125,6 +128,11 @@ public static class Cli
                 return 0;
             }
 
+            if (rest is ["sites", ..])
+            {
+                return Sites.SiteCommands.Run(options, rest.Skip(1).ToList());
+            }
+
             // The installers move an installation with these. Neither opens the database.
             if (rest is ["move", var newConfig, var newData])
             {
@@ -147,13 +155,23 @@ public static class Cli
                 if (passphrase.Length == 0 && File.Exists(archive) && Backup.BackupCrypto.IsEncrypted(archive))
                     passphrase = ReadPassword(fromStdin);
                 string[] all = ["configuration", "mailboxes", "system"];
-                Backup.Restore.Prepare(options, Path.GetFullPath(archive), passphrase,
+                // A site's backup goes back into that site, which is listed again if need be.
+                var about = Backup.Restore.Peek(options, Path.GetFullPath(archive), passphrase);
+                var target = about.Site is { } site ? Sites.SiteHost.ForRestore(options, site) : options;
+                // Not creating a key: onto an empty machine the backup brings its own, or (an older one) is encrypted
+                // when the server first starts.
+                Sites.SiteDatabase.Protect(target, convert: false, create: false);
+                Backup.Restore.Prepare(target, Path.GetFullPath(archive), passphrase,
                     only?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? all);
-                Console.WriteLine($"Restored {string.Join(", ", Backup.Restore.Apply(options))}. Replaced files end in .before-restore.");
+                Console.WriteLine($"Restored {string.Join(", ", Backup.Restore.Apply(target))}" +
+                    $"{(about.Site is { } of ? $" for the site {of.Domain}" : "")}. Replaced files end in .before-restore.");
+                if (about.OtherSites is { Count: > 0 } others)
+                    Console.WriteLine($"That server also had these sites: {string.Join(", ", others)}. Restore each from its own backup.");
                 return 0;
             }
 
-            using var store = new MailStore(ServerHost.DatabaseFile(options)) { RecoveryDays = options.Filtering.RecoverableDays };
+            Sites.SiteDatabase.Protect(options, convert: false);
+            using var store = new MailStore(ServerHost.DatabaseFile(options), options.DatabaseKey) { RecoveryDays = options.Filtering.RecoverableDays };
             User Find(string email) => store.FindUser(email) ?? throw new ArgumentException($"No such user: {email}");
 
             switch (rest)
@@ -262,6 +280,7 @@ public static class Cli
                 // Requested from the web interface; the server is down now, so files can be replaced.
                 try
                 {
+                    Sites.SiteDatabase.Protect(options, convert: false);
                     Console.WriteLine($"Restored {string.Join(", ", Backup.Restore.Apply(options))}.");
                     options = Admin.ConfigFile.Load(config);
                 }
@@ -274,8 +293,10 @@ public static class Cli
             WebApplication? app = null;
             try
             {
+                Sites.SiteDatabase.Protect(options, convert: true, Console.WriteLine);
                 app = ServerHost.Build(options);
                 await app.StartAsync();
+                await ServerHost.StartSitesAsync(app);
             }
             catch (Exception ex) when (Admin.ConfigFile.TryRollBack(options.ConfigFile))
             {

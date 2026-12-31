@@ -197,6 +197,7 @@ public sealed partial class MailStore
     /// <summary>Creates (id 0) or updates a group together with its member list.</summary>
     public long SaveGroup(long id, string name, string? address, PostPolicy policy, IEnumerable<string> members)
     {
+        if (!string.IsNullOrWhiteSpace(address)) Allowed(address);
         name = name.Trim();
         address = string.IsNullOrWhiteSpace(address) ? null : Norm(address);
         var list = members.Select(Norm).Where(m => m.Length > 0).Distinct().ToList();

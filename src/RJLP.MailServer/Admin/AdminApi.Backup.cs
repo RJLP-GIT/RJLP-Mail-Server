@@ -7,6 +7,8 @@ namespace RJLP.MailServer.Admin;
 public sealed record BackupUpdate(BackupOptions? Settings, bool ClearPassphrase);
 /// <summary>Starts a backup.</summary>
 public sealed record BackupRequest(bool Full);
+/// <summary>The password to protect a download with.</summary>
+public sealed record DownloadRequest(string? Password);
 /// <summary>Restores a listed backup; the administrator's password confirms it.</summary>
 public sealed record RestoreRequest(string? Name, string? Password, string? Passphrase, List<string>? Components);
 
@@ -52,6 +54,9 @@ public static partial class AdminApi
             if (next.Passphrase.Length == 0 && !update.ClearPassphrase) next.Passphrase = raw.Backup.Passphrase;
             next.Directory = next.Directory.Trim();
             next.CopyTo = next.CopyTo.Trim();
+            if (options.IsSite && (next.Directory.Length > 0 || !Sites.SiteHost.Elsewhere(next.CopyTo)))
+                return Fail("A site keeps its backups in its own folder. A further copy can go to a share on another computer " +
+                            "(\\\\server\\share), FTP or cloud storage.");
             next.S3.Endpoint = next.S3.Endpoint.Trim();
             // An empty password keeps the stored one, but never hands it to a different account or computer.
             next.CopyUser = next.CopyUser.Trim();
@@ -137,8 +142,25 @@ public static partial class AdminApi
         api.MapGet("/backups/{name}", (string name, HttpContext http, BackupService backups) =>
         {
             var path = backups.PathOf(name);
+            // Nothing leaves the server unprotected.
+            if (!BackupCrypto.IsEncrypted(path))
+                return Fail("This backup has no passphrase. Give a password to download it with.");
             Audit(http, $"downloaded backup {name}");
             return Results.File(path, "application/octet-stream", name);
+        });
+
+        api.MapPost("/backups/{name}/protect", async (string name, DownloadRequest request, HttpContext http, BackupService backups) =>
+        {
+            var id = await Task.Run(() => backups.ProtectedCopy(name, request.Password ?? ""), http.RequestAborted);
+            return Results.Json(new { id });
+        });
+
+        api.MapGet("/backups/{name}/protected/{id}", (string name, string id, HttpContext http, BackupService backups) =>
+        {
+            backups.PathOf(name); // only names of backups there are
+            var stream = backups.OpenDownload(id);
+            Audit(http, $"downloaded backup {name} with a password");
+            return Results.File(stream, "application/octet-stream", name + ".enc");
         });
 
         api.MapDelete("/backups/{name}", (string name, HttpContext http, BackupService backups) =>

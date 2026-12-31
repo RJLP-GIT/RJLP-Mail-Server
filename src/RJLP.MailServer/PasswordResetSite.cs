@@ -81,9 +81,13 @@ public sealed class PasswordResets(MailStore store, ServerOptions options, Deliv
 /// <summary>The public pages of a password reset.</summary>
 internal static class PasswordResetSite
 {
-    public static void Map(WebApplication app, ServerOptions options)
+    public static void Map(WebApplication app)
     {
-        if (!options.Security.PasswordReset) return;
+        // Each site decides for itself whether people may reset their own passwords.
+        var group = app.MapGroup("");
+        group.AddEndpointFilter(async (context, next) =>
+            context.HttpContext.RequestServices.GetRequiredService<ServerOptions>().Security.PasswordReset
+                ? await next(context) : Results.NotFound());
         static IResult Form(HttpContext http, string body, int status = 200) => PublicPage.Show(http, "Reset your password", body, status);
         static async Task<IFormCollection?> Read(HttpContext http) =>
             http.Request.HasFormContentType && http.Request.ContentLength is <= 4096 ? await http.Request.ReadFormAsync(http.RequestAborted) : null;
@@ -92,10 +96,10 @@ internal static class PasswordResetSite
             "<label>Again<br><input type=\"password\" name=\"again\" required autocomplete=\"new-password\"></label><button>Change password</button></form>";
         const string Gone = "<p>That link no longer works. <a href=\"/reset\">Ask for another</a>.</p>";
 
-        app.MapGet("/reset", (HttpContext http) => Form(http,
+        group.MapGet("/reset", (HttpContext http) => Form(http,
             "<form method=\"post\"><label>Your email address<br><input type=\"email\" name=\"email\" required></label><button>Send a link</button></form>"));
 
-        app.MapPost("/reset", async (HttpContext http, PasswordResets resets) =>
+        group.MapPost("/reset", async (HttpContext http, PasswordResets resets) =>
         {
             if (await Read(http) is { } form)
                 resets.Ask(form["email"].ToString(), http.Connection.RemoteIpAddress?.ToString() ?? "");
@@ -103,10 +107,10 @@ internal static class PasswordResetSite
             return Form(http, "<p>If that mailbox has a recovery address, a link has been sent to it.</p>");
         });
 
-        app.MapGet("/reset/{token}", (string token, HttpContext http, PasswordResets resets) =>
+        group.MapGet("/reset/{token}", (string token, HttpContext http, PasswordResets resets) =>
             resets.Owner(token) is null ? Form(http, Gone, 404) : Form(http, Choose(null)));
 
-        app.MapPost("/reset/{token}", async (string token, HttpContext http, PasswordResets resets) =>
+        group.MapPost("/reset/{token}", async (string token, HttpContext http, PasswordResets resets) =>
         {
             if (resets.Owner(token) is null || await Read(http) is not { } form) return Form(http, Gone, 404);
             var password = form["password"].ToString();

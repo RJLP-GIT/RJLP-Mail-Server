@@ -23,7 +23,8 @@ html[data-theme=dark] body.outlook {
 .outlook #search form { display:flex; width:100%; max-width:34rem; background:var(--search); border-radius:6px; overflow:hidden; }
 .outlook #search input { flex:1; min-width:0; max-width:none; margin:0; border:0; background:transparent; color:var(--text); }
 .outlook #search button { color:var(--accent); border-radius:0; }
-.outlook #tools { display:flex; gap:.15rem; }
+.outlook #tools { display:flex; gap:.15rem; align-items:center; }
+.outlook #tools .site-choice { width:auto; max-width:14rem; margin:0 .5rem 0 0; }
 .outlook #tools button { color:var(--suite-text); }
 .outlook #tools button:hover { background:color-mix(in srgb, var(--suite-text) 16%, transparent); }
 

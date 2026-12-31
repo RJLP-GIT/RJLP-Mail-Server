@@ -15,6 +15,12 @@ public class AdminSessions
     /// <summary>Authenticator secrets shown to an administrator but not yet confirmed.</summary>
     public ConcurrentDictionary<string, string> Pending { get; } = new();
 
+    /// <summary>Put before the name of the super administrator working in a further site.</summary>
+    public const string Super = "super:";
+
+    /// <summary>Looks for a token signed in elsewhere: a further site asks the first one.</summary>
+    public Func<string, string?>? Elsewhere { get; set; }
+
     /// <summary>Starts a session and returns its random token.</summary>
     public string Create(string name)
     {
@@ -29,7 +35,8 @@ public class AdminSessions
     /// </summary>
     public string? Find(string? token, bool extend = true)
     {
-        if (token is null || !_sessions.TryGetValue(token, out var session)) return null;
+        if (token is null) return null;
+        if (!_sessions.TryGetValue(token, out var session)) return Elsewhere?.Invoke(token);
         if (session.Expires < DateTime.UtcNow)
         {
             _sessions.TryRemove(token, out _);

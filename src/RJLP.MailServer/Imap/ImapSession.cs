@@ -12,8 +12,16 @@ namespace RJLP.MailServer.Imap;
 
 /// <summary>One IMAP connection.</summary>
 internal sealed class ImapSession(ServerOptions options, MailStore store, Authenticator auth, CertificateProvider certificates,
-    ChangeNotifier notifier, TcpClient client, ILogger log)
+    ChangeNotifier notifier, TcpClient client, ILogger log, Sites.SiteHost sites)
 {
+    // The connection arrived at the first site; what serves it is chosen by the address that signs in.
+    private readonly CertificateProvider _shared = certificates;
+
+    private void UseSiteOf(string login)
+    {
+        var site = sites.ForAddress(login);
+        (options, store, auth, notifier) = (site.Options, site.Get<MailStore>(), site.Get<Authenticator>(), site.Get<ChangeNotifier>());
+    }
     private const int MaxLine = 16 * 1024;
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(31);
 
@@ -137,7 +145,10 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificateContext = certificates.Context }, timeout.Token);
+            await tls.AuthenticateAsServerAsync((_, hello, _, _) => ValueTask.FromResult(new SslServerAuthenticationOptions
+            {
+                ServerCertificateContext = sites.Certificate(hello.ServerName, _shared)
+            }), null, timeout.Token);
         }
         catch (Exception ex) when (ex is System.Security.Authentication.AuthenticationException or IOException or OperationCanceledException)
         {
@@ -226,6 +237,7 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                     if (parts.Length != 3) throw new FormatException("Bad response.");
                     (login, password) = (parts[1], parts[2]);
                 }
+                UseSiteOf(login);
                 _user = auth.Authenticate(login, password, _remote, Protocol.Imap);
                 if (_user is null)
                 {

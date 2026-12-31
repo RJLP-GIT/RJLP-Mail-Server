@@ -94,7 +94,7 @@ public static partial class AdminApi
         {
             if (Confirm(http, sessions, auth, admin.Current) is { } refused) return refused;
             var name = admin.Name?.Trim().ToLowerInvariant() ?? "";
-            if (name.Length is 0 or > 64 || name.Any(c => char.IsControl(c) || c is '/' or '|')) return Fail("Enter a name.");
+            if (name.Length is 0 or > 64 || name.Any(c => char.IsControl(c) || c is '/' or '|' or ':')) return Fail("Enter a name.");
             if (store.AdminHash(name) is not null) return Fail("There is already an administrator with that name.");
             if (RoleName(store, admin.Role ?? "full") is null) return Fail("Unknown role.");
             store.SetAdmin(name, Passwords.Hash(admin.Password ?? ""));
@@ -118,8 +118,15 @@ public static partial class AdminApi
 
     private static IResult? Confirm(HttpContext http, AdminSessions sessions, Authenticator auth, string? password)
     {
-        var name = sessions.Find(http.Request.Cookies[Cookie])!;
+        // Asking for the password again is for people at the pages; a script's token has none to give.
+        if (sessions.Find(http.Request.Cookies[Cookie]) is not { } name) return Fail("Sign in to the administration pages to do this.", 403);
         if (auth.IsLockedOut(Remote(http))) return Fail("Too many attempts. Try again later.", 429);
+        // The super administrator's password is kept by the first site.
+        if (name.StartsWith(AdminSessions.Super, StringComparison.Ordinal))
+        {
+            name = name[AdminSessions.Super.Length..];
+            auth = http.RequestServices.GetRequiredService<Sites.SiteHost>().Main.Get<Authenticator>();
+        }
         return auth.AuthenticateAdmin(name, password ?? "", Remote(http)) ? null : Fail("Your password is wrong.", 403);
     }
 }

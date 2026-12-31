@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RJLP.MailServer.Admin;
+using RJLP.MailServer.Mail;
 using RJLP.MailServer.Storage;
 
 namespace RJLP.MailServer.Backup;
@@ -12,7 +13,8 @@ namespace RJLP.MailServer.Backup;
 /// <summary>Describes the contents of a backup archive (manifest.json).</summary>
 public sealed record BackupManifest(
     string Type, DateTime Created, string Hostname, List<string> Components, string? Base,
-    long MaxMessageId, string? Generation, Dictionary<string, string> Files);
+    long MaxMessageId, string? Generation, Dictionary<string, string> Files,
+    Sites.SiteEntry? Site = null, List<string>? OtherSites = null);
 
 /// <summary>A backup file in the destination folder.</summary>
 public sealed record BackupFile(string Name, bool Full, DateTime Created, long Size, bool Encrypted, string? Base);
@@ -208,8 +210,8 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
                 if (settings.Mailboxes)
                 {
                     var copy = Path.Combine(work, "mail.db");
-                    Snapshot(ServerHost.DatabaseFile(options), copy);
-                    using (var db = new SqliteDb(copy))
+                    Snapshot(ServerHost.DatabaseFile(options), copy, options.DatabaseKey);
+                    using (var db = new SqliteDb(copy, options.DatabaseKey))
                     {
                         maxId = db.Query("SELECT COALESCE(MAX(id),0) FROM messages", r => r.Long(0))[0];
                         if (!full)
@@ -222,6 +224,13 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
                         db.Script("PRAGMA journal_mode=DELETE"); // fold the log into the one file that is archived
                     }
                     zip.CreateEntryFromFile(copy, "database/mail.db");
+                    // Download links for large files: the database knows them, the files are beside it.
+                    var links = CleanupService.LinkFolder(options);
+                    if (Directory.Exists(links))
+                        foreach (var link in Directory.GetFiles(links))
+                            zip.CreateEntryFromFile(link, LinkPrefix + Path.GetFileName(link));
+                    // The database's key, only ever inside a file protected by a passphrase.
+                    if (settings.Passphrase.Length > 0 && options.DatabaseKey is { } key) AddKey(zip, key);
                 }
                 if (settings.Configuration && File.Exists(options.ConfigFile))
                     zip.CreateEntryFromFile(options.ConfigFile, "config/rjlp-mail-server.json");
@@ -235,8 +244,11 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
                         files[entry] = source;
                     }
                 }
+                var registry = Sites.SiteHost.Registry(options.KeyOptions ?? options);
                 var manifest = new BackupManifest(full ? "full" : "differential", created, options.Hostname, components,
-                    baseline?.Name, maxId, store.GetMeta("generation"), files);
+                    baseline?.Name, maxId, store.GetMeta("generation"), files,
+                    options.IsSite ? registry.FirstOrDefault(e => e.Id == options.SiteId) : null,
+                    !options.IsSite && registry.Count > 0 ? registry.Select(e => e.Domain).ToList() : null);
                 using var stream = zip.CreateEntry("manifest.json").Open();
                 JsonSerializer.Serialize(stream, manifest);
             }
@@ -262,6 +274,69 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
         finally { Directory.Delete(work, recursive: true); }
     }
 
+    internal const string KeyEntry = "keys/database.key", LinkPrefix = "links/";
+
+    private static void AddKey(ZipArchive zip, byte[] key)
+    {
+        using var writer = new StreamWriter(zip.CreateEntry(KeyEntry).Open());
+        writer.Write(Sites.SiteKeys.Recovery(key));
+    }
+
+    /// <summary>
+    /// Makes a download of a backup that is not protected: the same contents and the database's key, encrypted with
+    /// the given passphrase, so that it can be restored on any computer. The stored backup is left as it is.
+    /// </summary>
+    public string ProtectedCopy(string name, string passphrase)
+    {
+        var source = PathOf(name);
+        if (BackupCrypto.IsEncrypted(source)) throw new ArgumentException("That backup already has a passphrase.");
+        if (passphrase.Length < 10) throw new ArgumentException("Use a password of at least 10 characters.");
+        foreach (var old in Directory.GetFiles(options.DataDirectory, "download-*.tmp"))
+            if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddHours(-1))
+                try { File.Delete(old); }
+                catch (IOException) { } // being downloaded
+        var id = Guid.NewGuid().ToString("N");
+        var work = Path.Combine(options.DataDirectory, "backup-work-" + id);
+        Directory.CreateDirectory(work);
+        try
+        {
+            var archive = Path.Combine(work, "backup.zip");
+            using (var from = ZipFile.OpenRead(source))
+            using (var to = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                foreach (var entry in from.Entries.Where(e => e.FullName != KeyEntry))
+                {
+                    using var input = entry.Open();
+                    using var output = to.CreateEntry(entry.FullName).Open();
+                    input.CopyTo(output);
+                }
+                if (from.GetEntry("database/mail.db") is { } database && options.DatabaseKey is { } key)
+                {
+                    var copy = Path.Combine(work, "mail.db");
+                    database.ExtractToFile(copy);
+                    if (!SqliteDb.IsPlain(copy))
+                    {
+                        Sites.SiteDatabase.EnsureReadable(copy, key);
+                        AddKey(to, key);
+                    }
+                }
+            }
+            using var plain = File.OpenRead(archive);
+            using var sealedFile = File.Create(DownloadFile(id));
+            BackupCrypto.Encrypt(plain, sealedFile, passphrase);
+            return id;
+        }
+        finally { Directory.Delete(work, recursive: true); }
+    }
+
+    private string DownloadFile(string id) => Path.Combine(options.DataDirectory, $"download-{id}.tmp");
+
+    /// <summary>A protected copy made by <see cref="ProtectedCopy"/>. It is removed once it has been read.</summary>
+    public FileStream OpenDownload(string id) =>
+        Guid.TryParseExact(id, "N", out _) && File.Exists(DownloadFile(id))
+            ? new FileStream(DownloadFile(id), FileMode.Open, FileAccess.Read, FileShare.None, 65536, FileOptions.DeleteOnClose)
+            : throw new ArgumentException("That download is no longer there. Make it again.");
+
     private sealed record Base(string Name, string Stamp, long MaxMessageId, string Generation, string Passphrase, long Taken);
 
     /// <summary>
@@ -279,9 +354,10 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
         File.Exists(Path.Combine(folder, saved.Name)) ? saved : null;
 
     /// <summary>A consistent copy made on a second connection, so the server keeps working meanwhile.</summary>
-    private static void Snapshot(string database, string copy)
+    private static void Snapshot(string database, string copy, byte[]? key)
     {
-        using var db = new SqliteDb(database);
+        // The copy is encrypted with the same key.
+        using var db = new SqliteDb(database, key);
         db.Execute("VACUUM INTO ?", copy);
     }
 

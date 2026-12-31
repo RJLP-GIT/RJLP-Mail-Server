@@ -9,6 +9,18 @@ public sealed class ServerOptions
     public List<string> Domains { get; set; } = [];
     /// <summary>Where the database, keys and certificates are kept.</summary>
     public string DataDirectory { get; set; } = "data";
+    /// <summary>The key the database is encrypted with, or null when it is not. Never in the settings file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte[]? DatabaseKey { get; set; }
+    /// <summary>This server's site identifier: empty for the first site, whose settings are the server's own.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string SiteId { get; set; } = "";
+    /// <summary>Whether this is an additional site, which opens no network ports of its own.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsSite => SiteId.Length > 0;
+    /// <summary>For an additional site, the server's own settings, which say where keys are kept.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ServerOptions? KeyOptions { get; set; }
     /// <summary>Largest message accepted or sent.</summary>
     public int MaxMessageBytes { get; set; } = 25 * 1024 * 1024;
 
@@ -429,4 +441,6 @@ public sealed class MonitoringOptions
 {
     /// <summary>The bearer token /metrics asks for. Empty turns the page off.</summary>
     public string Token { get; set; } = "";
+    /// <summary>Asked for the address the internet sees, shown on the dashboard. Empty asks nobody.</summary>
+    public string PublicAddressUrl { get; set; } = "https://api.ipify.org";
 }

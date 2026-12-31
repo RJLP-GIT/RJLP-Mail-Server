@@ -13,7 +13,7 @@ namespace RJLP.MailServer.Sieve;
 /// mailbox, which is its rules; the same ones webmail shows.
 /// </summary>
 public sealed class ManageSieveServer(ServerOptions options, MailStore store, Authenticator auth, CertificateProvider certificates,
-    ILogger<ManageSieveServer> log) : IHostedService
+    Sites.SiteHost sites, ILogger<ManageSieveServer> log) : IHostedService
 {
     private const int MostScript = 128 * 1024;
     private readonly CancellationTokenSource _stop = new();
@@ -25,7 +25,7 @@ public sealed class ManageSieveServer(ServerOptions options, MailStore store, Au
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (options.Sieve.Port == 0) return Task.CompletedTask;
+        if (options.Sieve.Port == 0 || options.IsSite) return Task.CompletedTask;
         _listener = new TcpListener(IPAddress.Parse(options.Imap.Address), Math.Max(options.Sieve.Port, 0));
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -73,6 +73,7 @@ public sealed class ManageSieveServer(ServerOptions options, MailStore store, Au
 
     private sealed class Session(ManageSieveServer server, TcpClient client)
     {
+        private readonly ManageSieveServer _listener = server;
         private readonly IPAddress _remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
         private Stream _stream = client.GetStream();
         private readonly byte[] _buffer = new byte[4096];
@@ -123,8 +124,10 @@ public sealed class ManageSieveServer(ServerOptions options, MailStore store, Au
                 case "STARTTLS" when !_tls && _user is null:
                     await Ok("Begin TLS");
                     var tls = new SslStream(_stream);
-                    await tls.AuthenticateAsServerAsync(
-                        new SslServerAuthenticationOptions { ServerCertificateContext = server.Certificates.Context }, ct);
+                    await tls.AuthenticateAsServerAsync((_, hello, _, _) => ValueTask.FromResult(new SslServerAuthenticationOptions
+                        {
+                            ServerCertificateContext = _listener.Sites.Certificate(hello.ServerName, _listener.Certificates)
+                        }), null, ct);
                     _stream = tls;
                     _tls = true;
                     _start = _end = 0; // nothing sent in the clear may be treated as part of the secure session
@@ -140,6 +143,7 @@ public sealed class ManageSieveServer(ServerOptions options, MailStore store, Au
                         response = (await ReadCommandAsync(ct))?.FirstOrDefault() ?? "*";
                     }
                     var parts = Encoding.UTF8.GetString(Convert.FromBase64String(response)).Split('\0');
+                    if (parts.Length == 3) server = _listener.For(parts[1]);
                     _user = parts.Length == 3 ? server.Auth.Authenticate(parts[1], parts[2], _remote, Protocol.Imap, "ManageSieve") : null;
                     if (_user is null) { _errors += 2; await No("Sign-in failed"); }
                     else await Ok("Signed in");
@@ -295,4 +299,6 @@ public sealed class ManageSieveServer(ServerOptions options, MailStore store, Au
     private MailStore Store => store;
     private Authenticator Auth => auth;
     private CertificateProvider Certificates => certificates;
+    private Sites.SiteHost Sites => sites;
+    private ManageSieveServer For(string address) => sites.ForAddress(address).Get<ManageSieveServer>();
 }

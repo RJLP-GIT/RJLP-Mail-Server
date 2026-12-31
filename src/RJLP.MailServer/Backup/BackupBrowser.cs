@@ -70,7 +70,8 @@ public sealed class BackupBrowser(ServerOptions options, MailStore store, Backup
         var secret = string.IsNullOrEmpty(passphrase) ? options.Backup.Passphrase : passphrase;
         try
         {
-            var manifest = Restore.Extract(path, secret, folder, databaseOnly: true);
+            var manifest = Restore.Extract(path, secret, folder, out var carried, databaseOnly: true);
+            var key = carried ?? options.DatabaseKey;
             var database = Path.Combine(folder, "mail.db");
             if (!File.Exists(database)) throw new InvalidDataException("It does not hold mailboxes.");
             var hasBase = manifest.Base is not null;
@@ -79,11 +80,12 @@ public sealed class BackupBrowser(ServerOptions options, MailStore store, Backup
                 // A differential backup leaves out the content of older messages; that is read from its full one.
                 var full = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileName(manifest.Base!));
                 if (!File.Exists(full)) throw new InvalidDataException($"It also needs {manifest.Base}, which is not there.");
-                var baseManifest = Restore.Extract(full, secret, Path.Combine(folder, "base"), databaseOnly: true);
+                var baseManifest = Restore.Extract(full, secret, Path.Combine(folder, "base"), out _, databaseOnly: true);
                 if (baseManifest.Generation != manifest.Generation || baseManifest.Base is not null)
                     throw new InvalidDataException("Its full backup does not match it.");
             }
-            var db = new SqliteDb(database);
+            Sites.SiteDatabase.EnsureReadable(database, key);
+            var db = new SqliteDb(database, SqliteDb.KeyFor(database, key));
             if (hasBase) db.Execute("ATTACH DATABASE ? AS base", Path.Combine(folder, "base", "mail.db"));
             return _open[name] = new Open(db, manifest, hasBase, folder);
         }

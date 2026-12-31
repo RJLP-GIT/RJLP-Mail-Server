@@ -19,7 +19,7 @@ public static class Relocation
     private static readonly string[] OwnFiles =
         ["mail.db*", "dkim.pem", "selfsigned.pfx", "server-certificate.pfx", "acme-account-*.pem", "request.key", "trace.key",
          "server.lock", "admin-setup-token.txt", "*.before-restore"];
-    private static readonly string[] OwnFolders = ["logs", "backups", "links", "traces", "restore-pending", "backup-view", "before-upgrade"];
+    private static readonly string[] OwnFolders = ["logs", "backups", "links", "traces", "restore-pending", "backup-view", "before-upgrade", "sites", "removed-sites"];
 
     private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private static string Clean(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
@@ -65,6 +65,15 @@ public static class Relocation
                 !Same(oldData, oldConfig) && Same(path, oldConfig));
         }
 
+        if (movesConfig)
+        {
+            // The database keys and the list of sites live beside the configuration.
+            var keys = Path.Combine(oldConfig, "keys");
+            if (Directory.Exists(keys)) Copy(keys, Path.Combine(newConfig, "keys"), _ => false);
+            var sites = Path.Combine(oldConfig, "sites.json");
+            if (File.Exists(sites)) File.Copy(sites, Path.Combine(newConfig, "sites.json"), overwrite: true);
+        }
+
         var text = File.ReadAllText(oldFile);
         var rewritten = Rewrite(text, (setting, value) =>
         {
@@ -108,6 +117,16 @@ public static class Relocation
         }
         if (!Same(oldConfigFile, Path.GetFullPath(now.ConfigFile)))
             foreach (var suffix in new[] { "", ".bak", ".lastgood", ".pending" }) File.Delete(oldConfigFile + suffix);
+        if (!Same(oldConfig, config))
+        {
+            File.Delete(Path.Combine(oldConfig, "sites.json"));
+            var keys = Path.Combine(oldConfig, "keys");
+            if (Directory.Exists(keys))
+            {
+                foreach (var key in Directory.GetFiles(keys, "*.key")) File.Delete(key);
+                if (!Directory.EnumerateFileSystemEntries(keys).Any()) Directory.Delete(keys);
+            }
+        }
 
         var kept = new List<string>();
         // The data folder first: it may be inside the configuration folder.

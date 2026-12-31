@@ -173,6 +173,7 @@ public static partial class AdminApi
             var saved = ConfigFile.ReadRaw(options);
             saved.Acme = next;
             ConfigFile.Save(options.ConfigFile, saved);
+            if (options.IsSite) next.TrustedRootFile = "";
             options.Acme = next;
             Audit(http, "changed automatic certificate settings");
             if (!next.Enabled) return Results.Json(Done);

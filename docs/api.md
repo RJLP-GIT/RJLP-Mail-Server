@@ -209,9 +209,11 @@ administrators allowed to open mailboxes.
 | `GET /backups` | | Backups and schedule. |
 | `POST /backups` | `full` | Runs a backup. |
 | `PUT /backups/settings` | `settings, clearPassphrase` | Where and when. |
-| `GET`, `DELETE /backups/{name}` | | Downloads or deletes a backup. |
+| `GET`, `DELETE /backups/{name}` | | Downloads or deletes a backup. Only one with a passphrase downloads this way. |
+| `POST /backups/{name}/protect` | `password` | Makes a password protected copy of a backup without a passphrase; answers `id`. |
+| `GET /backups/{name}/protected/{id}` | | Downloads that copy, once. |
 | `POST /backups/restore` | `name, password, passphrase, components[]` | Restores. |
-| `GET /backup` | | Downloads a copy of the database. |
+| `GET /backup` | | Downloads a copy of the database, encrypted with this server's key. |
 | `POST /restore-mail/search` | `from, to, mailbox, folder, words, sender, recipient, since, until, missingOnly, passphrase` | Finds mail in backups. |
 | `POST /restore-mail/view` | `backup, id, passphrase` | Shows one message. |
 | `GET /restore-mail/eml?backup=&id=` | | Downloads it. |
@@ -261,6 +263,19 @@ A role is a set of permissions. A call that none of them lists is refused.
 | `backups` | Listing and running backups. |
 
 The exact list is in `src/RJLP.MailServer/Admin/AdminPermissions.cs`.
+
+### Sites
+
+For super administrators, on the first site.
+
+| Method and path | Body or query | What it does |
+|---|---|---|
+| `GET /sites` | | The sites. |
+| `POST /sites` | `name, domain, hostname, adminName, adminPassword, manageOnly` | Adds a site. |
+| `POST /sites/select` | `id` | Chooses the site later calls are about; empty is the first. |
+| `POST /sites/key` | `id, current` | Shows a recovery key. |
+| `POST /sites/{id}/lock` | `current` | Makes a site manage only, for good. |
+| `POST /sites/{id}/delete` | `current` | Removes a site; its data is set aside. |
 
 ## Webmail API
 

@@ -96,10 +96,10 @@ public sealed partial class MailStore : IDisposable
     public event Action<long>? Changed;
 
     /// <summary>Opens (creating or upgrading) the database.</summary>
-    public MailStore(string file)
+    public MailStore(string file, byte[]? key = null)
     {
         System.IO.Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
-        _db = new SqliteDb(file);
+        _db = new SqliteDb(file, key);
         _secrets = new TraceCipher(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, TraceCipher.FileName));
         _db.Script("""
             CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE,
@@ -156,6 +156,14 @@ public sealed partial class MailStore : IDisposable
     public void Dispose() => _db.Dispose();
 
     private void Notify(long userId) => Changed?.Invoke(userId);
+    /// <summary>Says why an address may not be given out here, or null. Keeps each site to its own domains.</summary>
+    public Func<string, string?>? AddressRefused { get; set; }
+
+    private void Allowed(string address)
+    {
+        if (AddressRefused?.Invoke(Norm(address)) is { } problem) throw new ArgumentException(problem);
+    }
+
     private static string Norm(string address) => address.Trim().ToLowerInvariant();
 
     // ---- users ----
@@ -173,6 +181,7 @@ public sealed partial class MailStore : IDisposable
         return _db.Transaction(() =>
         {
             if (AddressInUse(email)) throw new ArgumentException("Address already in use.");
+            Allowed(email);
             var id = _db.Insert("INSERT INTO users(email, display_name, password_hash) VALUES(?,?,?)",
                 email, string.IsNullOrWhiteSpace(displayName) ? email : displayName, passwordHash);
             foreach (var (name, type) in new[] { ("Inbox", FolderType.Inbox), ("Drafts", FolderType.Drafts),
@@ -257,6 +266,7 @@ public sealed partial class MailStore : IDisposable
     public void AddAlias(string alias, long userId) => _db.Transaction(() =>
     {
         if (AddressInUse(alias)) throw new ArgumentException("Address already in use.");
+        Allowed(alias);
         _db.Execute("INSERT INTO aliases(address, user_id) VALUES(?,?)", Norm(alias), userId);
     });
     /// <summary>Removes an alias.</summary>

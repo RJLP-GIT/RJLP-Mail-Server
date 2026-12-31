@@ -51,7 +51,14 @@ public sealed partial class MailStore
 
     /// <summary>"full" or a role's id; null when there is no such administrator.</summary>
     public string? AdminRole(string name) =>
-        _db.Query("SELECT role FROM admins WHERE name=?", r => r.Text(0), Norm(name)).FirstOrDefault();
+        // The super administrator working here: everything, unless this site keeps its mail to itself.
+        name.StartsWith(Admin.AdminSessions.Super, StringComparison.Ordinal) ? (PrivacyLocked ? "sitekeeper" : "full") : _db.Query("SELECT role FROM admins WHERE name=?", r => r.Text(0), Norm(name)).FirstOrDefault();
+
+    /// <summary>Whether this site has shut the super administrator out of its mail.</summary>
+    public bool PrivacyLocked => GetMeta("privacy.locked") == "1";
+
+    /// <summary>Shuts the super administrator out of this site's mail. It cannot be undone.</summary>
+    public void LockPrivacy() => SetMeta("privacy.locked", "1");
 
     /// <summary>Changes what an administrator may do.</summary>
     public bool SetAdminRole(string name, string role) =>

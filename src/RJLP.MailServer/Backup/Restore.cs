@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using RJLP.MailServer.Admin;
+using RJLP.MailServer.Mail;
 using RJLP.MailServer.Storage;
 
 namespace RJLP.MailServer.Backup;
@@ -30,7 +31,15 @@ public static class Restore
         Directory.CreateDirectory(staging);
         try
         {
-            var manifest = Extract(file, passphrase, staging);
+            var manifest = Extract(file, passphrase, staging, out var carried);
+            // A backup that brings its own key opens anywhere, so it is accepted only by the site it was made in.
+            var here = options.IsSite ? options.Domains[0] : "";
+            if (carried is not null && !string.Equals(manifest.Site?.Domain ?? "", here, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException(manifest.Site is { } from
+                    ? $"This backup is of the site {from.Domain}. Restore it there."
+                    : "This backup is of the first site. Restore it there.");
+            var key = carried ?? options.DatabaseKey;
+            var staged = Path.Combine(staging, "mail.db");
             var chosen = manifest.Components.Where(components.Contains).ToList();
             if (chosen.Count == 0) throw new ArgumentException("The backup does not contain what was chosen.");
 
@@ -38,13 +47,28 @@ public static class Restore
             {
                 // The base must lie beside the differential; its name comes from the archive, so take no path from it.
                 var basePath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, Path.GetFileName(manifest.Base));
+                // A downloaded copy that was given a password is named .enc.
+                if (!File.Exists(basePath) && File.Exists(basePath + ".enc")) basePath += ".enc";
                 if (!File.Exists(basePath)) throw new ArgumentException($"This differential backup also needs {manifest.Base} in the same folder.");
                 var full = Path.Combine(staging, "base");
-                var baseManifest = Extract(basePath, passphrase, full);
+                var baseManifest = Extract(basePath, passphrase, full, out _);
                 if (baseManifest.Generation != manifest.Generation || baseManifest.Base is not null)
                     throw new ArgumentException("The full backup does not match this differential one.");
-                Combine(Path.Combine(staging, "mail.db"), Path.Combine(full, "mail.db"), manifest.MaxMessageId);
+                Sites.SiteDatabase.EnsureReadable(staged, key);
+                Combine(staged, Path.Combine(full, "mail.db"), manifest.MaxMessageId, key);
                 Directory.Delete(full, recursive: true);
+            }
+            Sites.SiteDatabase.EnsureReadable(staged, key);
+            if (carried is not null && chosen.Contains("mailboxes") && File.Exists(staged) && !SqliteDb.IsPlain(staged))
+            {
+                // This computer keeps its own key; one that has none yet takes the backup's.
+                if (options.DatabaseKey is null)
+                {
+                    Sites.SiteKeys.Write(Sites.SiteKeys.Folder(options.KeyOptions ?? options),
+                        options.IsSite ? options.SiteId : Sites.SiteDatabase.FirstSite, carried);
+                    options.DatabaseKey = carried;
+                }
+                else if (!carried.AsSpan().SequenceEqual(options.DatabaseKey)) SqliteDb.Rekey(staged, carried, options.DatabaseKey);
             }
             File.WriteAllText(Path.Combine(staging, "ready.json"), JsonSerializer.Serialize(manifest with { Components = chosen }));
             return manifest;
@@ -57,8 +81,9 @@ public static class Restore
     }
 
     /// <summary>Extracts only the entries a backup is expected to have, under names chosen here.</summary>
-    internal static BackupManifest Extract(string file, string passphrase, string folder, bool databaseOnly = false)
+    internal static BackupManifest Extract(string file, string passphrase, string folder, out byte[]? key, bool databaseOnly = false)
     {
+        key = null;
         Directory.CreateDirectory(folder);
         var archive = file;
         if (BackupCrypto.IsEncrypted(file))
@@ -75,6 +100,17 @@ public static class Restore
             using (var stream = (zip.GetEntry("manifest.json") ?? throw new InvalidDataException("This is not a backup of this server.")).Open())
                 manifest = JsonSerializer.Deserialize<BackupManifest>(stream)!;
             zip.GetEntry("database/mail.db")?.ExtractToFile(Path.Combine(folder, "mail.db"));
+            if (zip.GetEntry(BackupService.KeyEntry) is { } carried)
+            {
+                using var reader = new StreamReader(carried.Open());
+                key = Sites.SiteKeys.FromRecovery(reader.ReadToEnd());
+            }
+            foreach (var link in databaseOnly ? [] : zip.Entries.Where(e => e.FullName.StartsWith(BackupService.LinkPrefix, StringComparison.Ordinal)))
+            {
+                Directory.CreateDirectory(Path.Combine(folder, "links"));
+                if (SafeName(link.FullName) is { Length: > 0 } name and not ("." or ".."))
+                    link.ExtractToFile(Path.Combine(folder, "links", name));
+            }
             if (!databaseOnly) zip.GetEntry("config/rjlp-mail-server.json")?.ExtractToFile(Path.Combine(folder, "rjlp-mail-server.json"));
             foreach (var entry in databaseOnly ? [] : manifest.Files.Keys.ToList())
                 zip.GetEntry(entry)?.ExtractToFile(Path.Combine(folder, "system-" + SafeName(entry)));
@@ -83,11 +119,19 @@ public static class Restore
         return manifest;
     }
 
+    /// <summary>What a backup says it is, without unpacking it for a restore.</summary>
+    public static BackupManifest Peek(ServerOptions options, string file, string passphrase)
+    {
+        var folder = Path.Combine(options.DataDirectory, "backup-work-" + Guid.NewGuid().ToString("N"));
+        try { return Extract(file, passphrase, folder, out _, databaseOnly: true); }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
+    }
+
     private static string SafeName(string entry) => Path.GetFileName(entry.Replace('\\', '/'));
 
-    private static void Combine(string differential, string full, long maxId)
+    private static void Combine(string differential, string full, long maxId, byte[]? key)
     {
-        using var db = new SqliteDb(differential);
+        using var db = new SqliteDb(differential, SqliteDb.KeyFor(differential, key));
         db.Execute("ATTACH DATABASE ? AS base", full);
         db.Execute("UPDATE messages SET raw=COALESCE((SELECT b.raw FROM base.messages b WHERE b.id=messages.id), raw), " +
                    "body_text=COALESCE((SELECT b.body_text FROM base.messages b WHERE b.id=messages.id), body_text) WHERE id<=? AND length(raw)=0", maxId);
@@ -127,16 +171,30 @@ public static class Restore
         if (manifest.Components.Contains("mailboxes") && File.Exists(Path.Combine(staging, "mail.db")))
         {
             if (File.Exists(database))
-                using (var current = new SqliteDb(database))
+                using (var current = new SqliteDb(database, SqliteDb.KeyFor(database, options.DatabaseKey)))
                     current.Script("PRAGMA wal_checkpoint(TRUNCATE)");
+            var staged = Path.Combine(staging, "mail.db");
+            // A backup made before encryption is encrypted on the way in; one sealed with another key is refused.
+            if (options.DatabaseKey is { } key)
+            {
+                if (SqliteDb.IsPlain(staged)) SqliteDb.Encrypt(staged, key);
+                else new SqliteDb(staged, key).Dispose();
+            }
             File.Delete(database + "-wal");
             File.Delete(database + "-shm");
             Replace(Path.Combine(staging, "mail.db"), database);
-            using (var store = new MailStore(database))
+            using (var store = new MailStore(database, options.DatabaseKey))
             {
                 // Message ids will be handed out again from here, so earlier full backups no longer fit.
                 store.SetMeta("generation", Guid.NewGuid().ToString("N"));
                 store.ForgetSyncStates(); // phones then download afresh instead of trusting newer sync keys
+            }
+            var links = Path.Combine(staging, "links");
+            if (Directory.Exists(links))
+            {
+                Directory.CreateDirectory(CleanupService.LinkFolder(options));
+                foreach (var link in Directory.GetFiles(links))
+                    File.Move(link, Path.Combine(CleanupService.LinkFolder(options), Path.GetFileName(link)), overwrite: true);
             }
             done.Add("mailboxes");
         }

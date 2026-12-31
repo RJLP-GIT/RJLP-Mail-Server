@@ -19,6 +19,7 @@ import { passkeyButton, passkeyPanel } from './passkeys.js';
 import { organizationArea, policyEditor } from './organization.js';
 import { administratorsPage, rolesPage, tokensPage } from './access.js';
 import { tiles } from './home.js';
+import { sitesPage, siteSelector } from './sites.js';
 import { isDark, applyTheme, watchTheme, appearancePanel, setSiteStyle, icon, tool, avatar, nothing, pane, tabs, openTabs } from './frame.js';
 
 const main = document.getElementById('main');
@@ -30,8 +31,12 @@ const heading = document.getElementById('title');
 let signedIn = null;
 let brand = { siteName: '', company: '' };  // what the site is called
 let role = 'full';        // the signed-in administrator's role, and what it lets them do
+let site = null;          // the further site being worked in, or null for the first
+let superAdmin = false;   // whether sites are theirs to manage
 let permissions = [];
 const full = () => role === 'full';
+// What the super administrator keeps in a site that does not let them at its mail.
+const keeperPages = ['dashboard', 'dns', 'certificate', 'backups'];
 const can = (...ids) => full() || ids.some(id => permissions.includes(id));
 let helping = null;       // the mailbox opened for sign-in help or contact details
 let page = 'dashboard';
@@ -41,7 +46,7 @@ const act = actions(() => show(page));
 // The app rail: each area with its drawing and its pages, which are listed in the folder pane and on the Home page.
 const areas = [['Home', 'home', ['dashboard']],
   ['People', 'contacts', ['users', 'lockouts', 'groups', 'migrate']],
-  ['Access', 'key', ['admins', 'roles', 'tokens', 'account']],
+  ['Access', 'key', ['sites', 'admins', 'roles', 'tokens', 'account']],
   ['Mail flow', 'mail', ['queue', 'trace', 'blocked', 'dns', 'reports']],
   ['Settings', 'settings', ['settings', 'network', 'delivery', 'security', 'signin', 'modules', 'certificate', 'customization']],
   ['Server', 'server', ['connection', 'clock', 'backups', 'alerts', 'logs', 'updates']]];
@@ -55,6 +60,7 @@ const pages = {
   lockouts: ['Lockouts', lockoutsPage, 'lock', 'Let people who are locked out back in', ['resets']],
   groups: ['Groups', groups, 'group', 'Groups and distribution lists', ['groups']],
   migrate: ['Move mail in', () => migrationPage(api, act, () => show('migrate')), 'import', 'Copy mail from another server', ['content']],
+  sites: ['Sites', () => sitesPage({ ...extra(), changed: frame }), 'globe', 'Further mail domains, each kept apart', 'full'],
   admins: ['Administrators', () => administratorsPage(extra()), 'shield', 'Who may use these pages', 'full'],
   roles: ['Roles', () => rolesPage(extra()), 'role', 'What each kind of administrator may do', 'full'],
   tokens: ['API tokens', () => tokensPage(extra()), 'code', 'Access for scripts', 'full'],
@@ -81,6 +87,10 @@ const pages = {
 };
 function allowed(key) {
   const needs = pages[key][4];
+  if (role === 'sitekeeper') return keeperPages.includes(key);
+  if (key === 'sites') return superAdmin && !site;
+  // These are about the whole server, or your own sign-in, and belong to the first site.
+  if (site && (key === 'updates' || key === 'modules' || superAdmin && (key === 'account' || key === 'tokens'))) return false;
   // Whoever has the mail flow pages lifts lockouts there.
   if (key === 'lockouts' && can('mailflow')) return false;
   return !needs || (needs === 'full' ? full() : can(...needs));
@@ -117,7 +127,7 @@ async function show(name) {
   const area = shownAreas().find(a => a[2].includes(current));
   if (area) lastIn[area[0]] = current;
   if (current !== 'users') { ticked.clear(); adding = null; helping = null; }
-  heading.textContent = [brand.siteName, `${title} - ${signedIn}`].filter(Boolean).join(' · ');
+  heading.textContent = [site?.domain ?? brand.siteName, `${title} - ${signedIn}`].filter(Boolean).join(' · ');
   document.title = `${title} - ${brand.siteName ? `${brand.siteName} administration` : 'RJLP-Mail Server administration'}`;
   nav.replaceChildren(...shownAreas().map(([label, drawing, keys]) => h('button', { type: 'button',
     ariaCurrent: keys.includes(current) ? 'page' : null, onclick: () => go(lastIn[label] ?? keys[0]) }, icon(drawing), label)));
@@ -149,6 +159,8 @@ async function start() {
   signedIn = session.name;
   role = session.role ?? 'full';
   permissions = session.permissions ?? [];
+  site = session.site ?? null;
+  superAdmin = session.superAdmin ?? false;
   brand = session.organization ?? brand;
   setSiteStyle(brand.appearance);
   headerLogo(brand.logo);
@@ -193,8 +205,12 @@ function frame() {
   const night = isDark();
   tools.replaceChildren(
     tool(night ? 'sun' : 'moon', night ? 'Light' : 'Dark', () => { applyTheme(night ? 'light' : 'dark'); frame(); }),
-    tool('key', 'My account', () => go('account')),
+    ...(site && superAdmin ? [] : [tool('key', 'My account', () => go('account'))]),
     tool('signOut', 'Sign out', () => act(async () => { await api('POST', '/logout'); await start(); }, '', false)));
+  if (superAdmin) siteSelector(api, site?.id ?? '').then(choose => {
+    tools.querySelector('.site-choice')?.remove();
+    if (choose) tools.prepend(choose);
+  }).catch(error => say(error.message, true));
 }
 watchTheme(() => { if (signedIn) frame(); });
 
@@ -220,7 +236,24 @@ async function dashboard() {
     ...tiles(groups),
     advice,
     d && panel('This server', h('dl', null, h('dt', null, 'Name'), h('dd', null, d.hostname), h('dt', null, 'Running since'), h('dd', null, when(d.started)),
-      h('dt', null, 'Certificate expires'), h('dd', null, when(d.certificateExpires))))))] };
+      h('dt', null, 'Certificate expires'), h('dd', null, when(d.certificateExpires)), ...d.system ? computer(d.system) : []))))] };
+}
+
+// The computer's figures, as terms and descriptions of the list above.
+function computer(s) {
+  const row = (term, value) => [h('dt', null, term), h('dd', null, value)];
+  const unknown = 'Not available';
+  const gb = bytes => `${(bytes / 1073741824).toFixed(1)} GB`;
+  const lookup = s.asksPublicAddress ? 'Could not be determined' : 'Not asked for (see Settings, Monitoring)';
+  return [
+    ...row('CPU load', s.cpu === null ? unknown : `${s.cpu}% of ${s.processors} processor(s)`),
+    ...row('Memory, total usable', s.memoryTotal === null ? unknown : gb(s.memoryTotal)),
+    ...row('Memory in use', s.memoryUsed === null ? unknown : `${gb(s.memoryUsed)} (${Math.round(100 * s.memoryUsed / s.memoryTotal)}%)`),
+    ...row('Memory used by the mail server', size(s.memoryServer)),
+    ...s.sameAddress ? row('IP address (WAN)', s.publicAddress)
+      : [...row('IP address (WAN)', s.publicAddress ?? lookup), ...row('IP address (local)', s.localAddresses.join(', ') || unknown)],
+    ...row('Data folder', s.dataFolder),
+    ...row('Program folder', s.programFolder)];
 }
 
 // ---- mailboxes ----
@@ -903,7 +936,8 @@ async function settings(category) {
       panel('Date and time',
         setting('time', 'server', 'Time server', 'The clock is compared with it every hour; see Server, Date and time. Empty turns this off.')),
       panel('Monitoring',
-        setting('monitoring', 'token', 'Token for /metrics', 'At least 20 characters. Empty turns the figures off.'))],
+        setting('monitoring', 'token', 'Token for /metrics', 'At least 20 characters. Empty turns the figures off.'),
+        setting('monitoring', 'publicAddressUrl', 'Public address service', 'Asked for the address the internet sees, shown on the dashboard. Empty asks nobody and shows local addresses only.'))],
     network: [
       panel('Phones, webmail and autodiscover (HTTPS)',
         setting('http', 'address', 'Listen address', '0.0.0.0 means every network interface.'),
@@ -1502,6 +1536,25 @@ async function backups() {
   };
   const restoreArea = h('div');
 
+  // A backup without a passphrase is given a password on its way out.
+  const protectPanel = file => {
+    const word = password(), again = password();
+    word.required = again.required = true;
+    word.minLength = again.minLength = 10;
+    return panel(`Download ${file.name}`, h('p', { class: 'muted' },
+      'This backup has no passphrase, so the download is encrypted with a password you choose now. It includes the database key and can be restored on any computer. ' +
+      'Without the password it cannot be opened.' + (file.full ? '' : ' Download its full backup with the same password as well.')),
+      form(async () => {
+        if (word.value !== again.value) return alert('The two passwords are not the same.');
+        await act(async () => {
+          const made = await api('POST', `/backups/${file.name}/protect`, { password: word.value });
+          h('a', { href: `/api/backups/${file.name}/protected/${made.id}`, download: '' }).click();
+          restoreArea.replaceChildren();
+        }, '', false);
+      }, 'Download', field('Password', word, 'At least 10 characters.'), field('Password again', again)),
+      button('Cancel', () => restoreArea.replaceChildren()));
+  };
+
   const view = tabs('backups', [
     ['now', 'Backups',
     panel('Back up now', b.last && h('p', { class: b.last.ok ? 'ok-text' : 'danger-text' }, `${when(b.last.time)}: ${b.last.message}`),
@@ -1510,7 +1563,8 @@ async function backups() {
     restoreArea,
     panel(`Backups in ${b.destination}`, b.files.length ? table(['Created', 'Type', 'Size', ''], b.files.map(f => [when(f.created),
       (f.full ? 'Full' : 'Differential') + (f.encrypted ? ', encrypted' : ''), size(f.size),
-      full() && h('div', { class: 'actions' }, h('a', { class: 'button', href: `/api/backups/${f.name}` }, 'Download'),
+      full() && h('div', { class: 'actions' }, f.encrypted ? h('a', { class: 'button', href: `/api/backups/${f.name}` }, 'Download')
+        : button('Download', () => { restoreArea.replaceChildren(protectPanel(f)); restoreArea.scrollIntoView(); }),
         button('Restore', () => { restoreArea.replaceChildren(restorePanel(f)); restoreArea.scrollIntoView(); }),
         button('Delete', () => confirm(f.full ? 'Delete this full backup and the differential ones that need it?' : 'Delete this backup?') &&
           act(() => api('DELETE', `/backups/${f.name}`), 'Deleted.'), 'danger'))])) : h('p', { class: 'muted' }, 'No backups yet.'))],
@@ -1529,7 +1583,8 @@ async function backups() {
       h('p', null, 'Include:'), check('Configuration', configuration), check('Mailboxes, contacts, calendars and accounts', mailboxes),
       check('Certificates and keys', system),
       field('Encryption passphrase', passphrase, b.hasPassphrase ? 'Set. Leave empty to keep it.'
-        : 'Strongly recommended: backups contain all mail and private keys. Store a copy somewhere else.'),
+        : 'Strongly recommended: backups contain all mail and private keys. With one, a backup also holds the database key and restores on any computer. ' +
+          'Without one it restores only on this server, and a download asks for a password.'),
       b.hasPassphrase && check('Stop encrypting new backups', clear),
       field('Full backups to keep', keep),
       h('h3', null, 'Copies away from this server'),

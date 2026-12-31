@@ -3,7 +3,7 @@
 Your own mail, calendar and contacts server. Phones connect with **Exchange ActiveSync**, Outlook and other
 programs connect too, and everything is also available in a web browser. It runs on Windows and Linux.
 
-**Version 1.1.4.** This guide is for the people who use the server and those who look after it. Installation,
+**Version 2.0.0.** This guide is for the people who use the server and those who look after it. Installation,
 configuration and everything technical is in the [technical reference](TECHNICAL.md).
 
 ## Contents
@@ -247,6 +247,28 @@ feature, install with `-NoWebUpgrade` (Windows) or `--no-web-upgrade` (Linux).
 
 Changes to people, sharing, groups and certificates apply at once. Changes on the *Settings* page need a restart.
 
+## Sites
+
+A **site** is a further mail domain that is kept completely apart: its own database, certificate, settings, branding,
+backups, logs and administrators. Your existing mail is the first site, and its full administrators are the **super
+administrators**.
+
+**Add a site** under *Access → Sites*. You give it a name, the mail domain, the server name (such as
+`mail.example.com`) and its first administrator. Point that name, and `autodiscover` for the domain, at the server,
+and set the domain's MX record to it. Then open the site to get its certificate and DNS records, under *Settings*
+and *Mail flow* as usual. All sites use the same ports, so nothing changes on the firewall.
+
+**Who can do what**
+- A site administrator signs in at the site's own server name and sees only that site. Roles work as usual, per site.
+- The super administrator picks a site from the list at the top of the administration pages.
+- **Manage only**, chosen when a site is made or later, leaves the super administrator with certificates, DNS,
+  running backups and removing the site, and no way into its mail. It cannot be turned back on. It is a rule of the
+  software: whoever administers the computer itself can still reach the data, and passwords you set earlier keep
+  working until the site changes them.
+
+People sign in to webmail at their site's server name. Removing a site stops its mail at once; its data is set aside
+in `removed-sites` in the data folder, not erased.
+
 ## People and mailboxes
 
 - **Add a mailbox:** *Mailboxes → New mailbox*, or *Import* for many from a CSV file.
@@ -308,6 +330,9 @@ Set this up before anyone relies on the server, on the *Server → Backups* page
 1. Choose what to include (keep all three), a **passphrase** and a schedule of full and differential backups.
 2. Put backups on another disk or machine: a second folder or network share, FTP or SFTP, or cloud storage.
 3. Write the passphrase down somewhere else. Without it a backup cannot be read.
+
+With a passphrase a backup holds everything a restore needs, on this server or a new one. Without one, stored backups
+restore only on this server, and *Download* asks you for a password and puts everything needed into the file.
 
 **Restore one message or mailbox:** *Backups → Find and restore mail*. Pick a time on the timeline, search, then
 read, download or restore what you find. Nothing else is disturbed.
