@@ -81,7 +81,7 @@ public sealed class FollowUps(MailStore store, ServerOptions options, ILogger<Fo
         note.Body = new TextPart("plain")
         {
             Text = $"You asked to be reminded if nobody answered \"{message.Subject}\", sent to {message.To} on " +
-                   $"{message.Received.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC. No answer has arrived.\r\n"
+                   $"{store.LocalTime(user.Id, message.Received)}. No answer has arrived.\r\n"
         };
         var bytes = new MemoryStream();
         note.WriteCrlf(bytes);

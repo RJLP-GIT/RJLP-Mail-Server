@@ -52,6 +52,8 @@ public sealed class ServerOptions
     public ComplianceOptions Compliance { get; set; } = new();
     /// <summary>Figures for monitoring tools.</summary>
     public MonitoringOptions Monitoring { get; set; } = new();
+    /// <summary>Checking the clock.</summary>
+    public TimeOptions Time { get; set; } = new();
     /// <summary>Virus scanning with ClamAV.</summary>
     public AntivirusOptions Antivirus { get; set; } = new();
     /// <summary>Password checks against Active Directory or LDAP.</summary>
@@ -413,6 +415,13 @@ public sealed class AddressOptions
     public bool PlusAddressing { get; set; } = true;
     /// <summary>"domain mailbox" pairs: mail to unknown addresses of the domain goes to that mailbox.</summary>
     public List<string> CatchAll { get; set; } = [];
+}
+
+/// <summary>Where the right time is asked for.</summary>
+public sealed class TimeOptions
+{
+    /// <summary>The time server the clock is compared with, as a name or name:port. Empty turns the comparison off.</summary>
+    public string Server { get; set; } = "pool.ntp.org";
 }
 
 /// <summary>Figures for monitoring tools.</summary>

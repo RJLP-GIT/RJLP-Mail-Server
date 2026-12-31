@@ -130,11 +130,16 @@ public sealed class PushService : BackgroundService
     {
         foreach (var subscriber in Current())
         {
-            var today = DateTime.UtcNow.AddMinutes(subscriber.OffsetMinutes).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            // The mailbox's zone when one is chosen, otherwise the browser's own offset.
+            var zone = _store.ChosenTimeZone(subscriber.UserId) is { Length: > 0 } id && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var found)
+                ? found : null;
+            DateTime Local(DateTime utc) => zone is null ? utc.AddMinutes(subscriber.OffsetMinutes)
+                : TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone);
+            var today = Local(DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             foreach (var reminder in Reminders.Due(_store, subscriber.UserId, today))
             {
                 if (!_store.MarkPushed(subscriber.Id, reminder.Key)) continue;
-                var time = reminder.Start?.AddMinutes(subscriber.OffsetMinutes).ToString("HH:mm", CultureInfo.InvariantCulture);
+                var time = reminder.Start is { } starts ? Local(starts).ToString("HH:mm", CultureInfo.InvariantCulture) : null;
                 await SendAsync(subscriber, reminder.Title.Length > 0 ? reminder.Title : "Reminder",
                     string.Join(" - ", new[] { time, reminder.Detail }.Where(s => !string.IsNullOrEmpty(s))), reminder.Key, stop);
             }

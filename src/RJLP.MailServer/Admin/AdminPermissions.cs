@@ -31,8 +31,8 @@ public static class AdminPermissions
             @"(PUT|DELETE) /api/users/\d+",
             @"DELETE /api/aliases",
             @"POST /api/users/\d+/(aliases|devices/[^/]+/[^/]+|setup/send|webmail/reset|helpdesk-reset)",
-            @"GET /api/users/\d+/(addresses|profile|profile-policy|sendlimit|password-state|setup)",
-            @"PUT /api/users/\d+/(profile|profile-policy|sendlimit|password-state)")),
+            @"GET /api/users/\d+/(addresses|profile|profile-policy|sendlimit|password-state|setup|timezone)",
+            @"PUT /api/users/\d+/(profile|profile-policy|sendlimit|password-state|timezone)")),
         new("resets", "Sign-in help", "Reset passwords and two-factor sign-in and lift lockouts. Whoever can reset a password can then sign in with it.", Of(
             @"GET /api/(users|security)",
             @"GET /api/users/\d+/password-state",
@@ -58,9 +58,9 @@ public static class AdminPermissions
             @"POST /api/queue/\d+/retry", @"DELETE /api/queue/\d+",
             @"DELETE /api/security/blocks/\d+",
             @"PUT /api/reports")),
-        new("monitoring", "Monitoring", "Overview figures, health checks, logs and alerts.", Of(
-            @"GET /api/(dashboard|connection-test|storage|logs|logs/files/[^/]+|alerts)",
-            @"POST /api/(logs/level|alerts/test)",
+        new("monitoring", "Monitoring", "Overview figures, health checks, the clock, logs and alerts.", Of(
+            @"GET /api/(dashboard|connection-test|storage|logs|logs/files/[^/]+|alerts|clock)",
+            @"POST /api/(logs/level|alerts/test|clock/check)",
             @"PUT /api/alerts")),
         new("server", "Server settings", "Settings, certificate and scanners. This can redirect mail, so give it only to people you trust with all of it.", Of(
             @"GET /api/(dashboard|storage|users|settings|certificate|password-rules|antivirus|modules|modules/latest|modules/clamav/stats)",
@@ -70,7 +70,7 @@ public static class AdminPermissions
             @"POST /api/modules/(clamav/reload|spamscanner/(learn|scan))")),
         new("customization", "Customization", "Site name, logo, default appearance and company signatures. Signatures are added to mail people send.", Of(
             @"GET /api/organization",
-            @"PUT /api/(organization|organization/(appearance|logo|profile-policy|signing)|signature-assignments)",
+            @"PUT /api/(organization|organization/(appearance|logo|profile-policy|signing|timezone)|signature-assignments)",
             @"POST /api/(signature-templates|signature-templates/preview)",
             @"DELETE /api/signature-templates/\d+")),
         new("backups", "Backups", "See the backups and run one. Downloading, restoring and changing where they go stay with full administrators.", Of(

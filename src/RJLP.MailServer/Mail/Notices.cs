@@ -31,7 +31,7 @@ public static class Notices
     }
 
     /// <summary>Tells someone that an administrator changed how they sign in.</summary>
-    public static byte[] SignInChanged(string to, User owner, string what)
+    public static byte[] SignInChanged(string to, User owner, string what, string when)
     {
         using var message = new MimeMessage();
         message.From.Add(new MailboxAddress("RJLP-Mail Server", $"postmaster@{Delivery.DomainOf(owner.Email)}"));
@@ -40,7 +40,7 @@ public static class Notices
         message.Headers.Add("Auto-Submitted", "auto-generated");
         message.Body = new TextPart("plain")
         {
-            Text = $"An administrator {what} of {owner.Email} on {DateTime.UtcNow:d MMMM yyyy 'at' HH:mm} UTC.\r\n\r\n" +
+            Text = $"An administrator {what} of {owner.Email} on {when}.\r\n\r\n" +
                    "If you did not ask for this, contact whoever looks after your mail and ask why.\r\n"
         };
         using var result = new MemoryStream();

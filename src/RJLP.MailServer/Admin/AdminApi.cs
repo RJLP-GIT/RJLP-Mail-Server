@@ -426,7 +426,7 @@ public static partial class AdminApi
 
     private static void MapSystem(RouteGroupBuilder api)
     {
-        api.MapGet("/dashboard", (ServerOptions options, MailStore store, CertificateProvider certificates, AdminControl control, Upgrade.UpdateService updates) =>
+        api.MapGet("/dashboard", (ServerOptions options, MailStore store, CertificateProvider certificates, AdminControl control, Upgrade.UpdateService updates, ClockCheck clock) =>
         {
             var users = store.Users();
             var usage = users.Select(u => store.Usage(u.Id)).ToList();
@@ -440,7 +440,7 @@ public static partial class AdminApi
                 devices = users.Sum(u => store.Devices(u.Id).Count),
                 queued = store.QueueSummary().Count,
                 certificateExpires = certificates.Leaf.NotAfter.ToUniversalTime(),
-                advice = Advice(options, store, certificates, updates.Latest)
+                advice = Advice(options, store, certificates, updates.Latest, clock.Problem)
             });
         });
 
@@ -485,6 +485,9 @@ public static partial class AdminApi
             var mail = new SignInRules(s.WebmailNetworks, s.WebmailCountries, s.CountryFile);
             errors.AddRange(new[] { admins.Problem, mail.Problem }.OfType<string>().Distinct());
             if (next.Smtp.MtaSts is not ("off" or "testing" or "enforce")) errors.Add("Choose an MTA-STS mode.");
+            next.Time.Server = next.Time.Server.Trim();
+            if (next.Time.Server.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(next.Time.Server, @"^[A-Za-z0-9.\-]{1,253}(:\d{1,5})?$"))
+                errors.Add("The time server is a name or address, such as pool.ntp.org.");
             if (s.SignInAlerts is not ("web" or "all" or "off")) errors.Add("Choose when to tell about new sign-ins.");
             if (errors.Count == 0 && !admins.Allows(from))
                 errors.Add($"These limits would shut you out: you are connected from {from}. Add it first.");
@@ -699,7 +702,8 @@ public static partial class AdminApi
         return errors.Distinct().ToList();
     }
 
-    private static List<object> Advice(ServerOptions options, MailStore store, CertificateProvider certificates, Upgrade.Release? latest)
+    private static List<object> Advice(ServerOptions options, MailStore store, CertificateProvider certificates, Upgrade.Release? latest,
+        string? clockProblem)
     {
         var list = new List<object>();
         void Add(string level, string page, string text) => list.Add(new { level, page, text });
@@ -707,6 +711,7 @@ public static partial class AdminApi
         var days = (leaf.NotAfter.ToUniversalTime() - DateTime.UtcNow).TotalDays;
 
         if (Upgrade.UpdateService.Newer(latest)) Add("info", "updates", $"Version {latest!.Version} is available.");
+        if (clockProblem is not null) Add("danger", "clock", clockProblem);
         if (days < 0) Add("danger", "certificate", "The TLS certificate has expired.");
         else if (days < 21) Add("warning", "certificate", $"The TLS certificate expires in {(int)days} days.");
         if (leaf.Subject == leaf.Issuer) Add("warning", "certificate", "Using a self-signed certificate. Most phones will refuse it.");

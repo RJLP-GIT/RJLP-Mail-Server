@@ -64,13 +64,12 @@ try {
         if ($rid -eq 'win-x64') {
             Copy-Item (Join-Path $root 'deploy\install-windows.ps1') (Join-Path $folder 'deploy')
             Copy-Item (Join-Path $root 'deploy\upgrade-helper-windows.ps1') (Join-Path $folder 'deploy')
-            Copy-Item (Join-Path $root 'deploy\migrate-from-activesync.ps1') (Join-Path $folder 'deploy')
             Copy-Item (Join-Path $root 'deploy\modules\*.ps1') (Join-Path $folder 'deploy\modules')
             $archive = Join-Path $output "$name.zip"
             Invoke-Checked $tar @('-a', '-cf', $archive, '-C', $staging, $name)
         }
         else {
-            foreach ($file in 'install-linux.sh', 'rjlp-mail-server.service', 'upgrade-helper-linux.sh', 'migrate-from-activesync.sh') {
+            foreach ($file in 'install-linux.sh', 'rjlp-mail-server.service', 'upgrade-helper-linux.sh') {
                 Copy-UnixText (Join-Path $root "deploy\$file") (Join-Path $folder "deploy\$file")
             }
             foreach ($script in Get-ChildItem (Join-Path $root 'deploy\modules\*.sh')) {

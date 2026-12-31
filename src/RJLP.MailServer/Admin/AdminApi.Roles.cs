@@ -42,12 +42,12 @@ public static partial class AdminApi
     // the first, but not the second.
     private static void TellOfSignInChange(HttpContext http, MailStore store, User user, string what)
     {
-        store.AddMessage(user.Id, store.FolderOfType(user.Id, FolderType.Inbox).Id, Notices.SignInChanged(user.Email, user, what));
+        store.AddMessage(user.Id, store.FolderOfType(user.Id, FolderType.Inbox).Id, Notices.SignInChanged(user.Email, user, what, store.LocalTime(user.Id, DateTime.UtcNow)));
         var recovery = store.RecoveryAddress(user.Id);
         if (recovery.Length == 0) return;
         var sender = $"postmaster@{Delivery.DomainOf(user.Email)}";
         http.RequestServices.GetRequiredService<Delivery>()
-            .Route(sender, [recovery], Notices.SignInChanged(recovery, user, what), fromServer: true);
+            .Route(sender, [recovery], Notices.SignInChanged(recovery, user, what, store.LocalTime(user.Id, DateTime.UtcNow)), fromServer: true);
     }
 
     // A role's name, or null when there is no such role.

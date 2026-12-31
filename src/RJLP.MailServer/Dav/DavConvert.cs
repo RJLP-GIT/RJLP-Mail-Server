@@ -436,7 +436,7 @@ public static class DavConvert
     {
         if (item.Raw is { } raw) return raw;
         var fields = PimData.Parse(item.Data);
-        var uid = item.Uid ?? $"item-{item.Id}@activesync";
+        var uid = item.Uid ?? $"item-{item.Id}@rjlp-mail-server";
         return Encoding.UTF8.GetBytes(FolderType.KindOf(folderType) switch
         {
             FolderKind.Contacts => WriteContact(fields, uid),

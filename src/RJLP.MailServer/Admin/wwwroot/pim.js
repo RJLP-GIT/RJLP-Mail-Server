@@ -88,7 +88,7 @@ export function feedPanel(ui, base, folder, { subscriptions, publications }) {
 }
 
 // The page where people outside can pick a free time.
-export function bookingPanel(ui, base, page) {
+export function bookingPanel(ui, base, { page, zone: chosen }) {
   const { h, api, act, field, input, box, check, panel, form } = ui;
   const clock = minutes => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
   const minutesOf = text => { const [hours, minutes] = text.split(':').map(Number); return hours * 60 + minutes; };
@@ -99,7 +99,7 @@ export function bookingPanel(ui, base, page) {
   const days = weekdays.map((_, i) => box(((page?.days ?? 62) & (1 << i)) !== 0));
   const from = input(clock(page?.from ?? 540), { type: 'time', required: true }), to = input(clock(page?.to ?? 1020), { type: 'time', required: true });
   const length = input(page?.minutes ?? 30, { type: 'number', min: 10, max: 480 }), ahead = input(page?.ahead ?? 14, { type: 'number', min: 1, max: 90 });
-  const zone = page?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = chosen || (page?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const save = () => act(() => api('PUT', base + '/booking', {
     enabled: enabled.checked, slug: slug.value, title: title.value, days: days.reduce((sum, d, i) => sum | (d.checked ? 1 << i : 0), 0),
     from: minutesOf(from.value), to: minutesOf(to.value), minutes: Number(length.value), ahead: Number(ahead.value), timeZone: zone
@@ -110,7 +110,7 @@ export function bookingPanel(ui, base, page) {
     form(save, 'Save', check('The page is open', enabled), field('Address ending', slug), field('What is booked', title),
       h('fieldset', null, h('legend', null, 'Days'), days.map((d, i) => check(weekdays[i], d))),
       field('From', from), field('To', to), field('Minutes each', length), field('Days ahead', ahead),
-      h('p', { class: 'muted' }, `Times are ${zone}. Anything marked busy in your calendars is not offered.`)));
+      h('p', { class: 'muted' }, `Times are ${zone}. Anything marked busy in your calendars is not offered. The zone is set under Settings, General.`)));
 }
 
 function saveItem(ui, folder, item, data) {

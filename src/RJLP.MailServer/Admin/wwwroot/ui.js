@@ -77,6 +77,26 @@ export const profileFields = [['firstName', 'First name'], ['lastName', 'Last na
   ['state', 'State or province'], ['postalCode', 'Postal code'], ['country', 'Country']];
 
 // A company logo, when one has been set.
+// Every time zone the browser knows, after a first choice that means "none of my own".
+export const zoneSelect = (value, none) => {
+  const zones = ['UTC', ...Intl.supportedValuesOf('timeZone')];
+  if (value && !zones.includes(value)) zones.push(value);
+  return select([['', none], ...zones.map(zone => [zone, zone.replaceAll('_', ' ')])], value);
+};
+
+// A mailbox's own time zone, in webmail for its owner and on the administration page. Fills itself in once fetched.
+export function timeZonePanel(api, act, id) {
+  const holder = panel('Time zone', h('p', { class: 'muted' }, 'Loading…'));
+  api('GET', `/users/${id}/timezone`).then(({ own, usual }) => {
+    const zone = zoneSelect(own, usual ? `The server's default (${usual})` : 'Not set');
+    holder.replaceChildren(h('h2', null, 'Time zone'),
+      h('p', { class: 'muted' }, 'Used for the booking page, reminders and the times in mail from the server.'),
+      form(() => act(() => api('PUT', `/users/${id}/timezone`, { zone: zone.value }), 'Time zone saved.'), 'Save time zone',
+        field('Time zone', zone)));
+  }).catch(error => say(error.message, true));
+  return holder;
+}
+
 export const logoImage = (logo, cls) => logo && h('img', { class: cls, src: logo, alt: '' });
 
 // Puts the logo before the title at the top of the page, or takes it away.

@@ -25,11 +25,11 @@ jobs:
             mkdir -p "$root/deploy/modules"
             cp rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt "$root/"
             if [ "$rid" = win-x64 ]; then
-              cp deploy/install-windows.ps1 deploy/upgrade-helper-windows.ps1 deploy/migrate-from-activesync.ps1 "$root/deploy/"
+              cp deploy/install-windows.ps1 deploy/upgrade-helper-windows.ps1 "$root/deploy/"
               cp deploy/modules/*.ps1 "$root/deploy/modules/"
               (cd staging && zip -qr "../dist/$name.zip" "$name")
             else
-              cp deploy/install-linux.sh deploy/rjlp-mail-server.service deploy/upgrade-helper-linux.sh deploy/migrate-from-activesync.sh "$root/deploy/"
+              cp deploy/install-linux.sh deploy/rjlp-mail-server.service deploy/upgrade-helper-linux.sh "$root/deploy/"
               cp deploy/modules/*.sh "$root/deploy/modules/"
               chmod +x "$root/deploy/"*.sh "$root/deploy/modules/"*.sh "$root/app/rjlp-mail-server"
               tar -czf "dist/$name.tar.gz" -C staging "$name"
@@ -90,7 +90,6 @@ jobs:
           | Docker | `...-docker.zip` (see `DOCKER.txt` inside) |
 
           Unpack, then run `deploy\install-windows.ps1` (elevated PowerShell) or `sudo deploy/install-linux.sh`.
-          Coming from ActiveSync-Server, run `deploy/migrate-from-activesync` instead. See TECHNICAL.md.
           `SHA256SUMS` lists the checksums.
           NOTES
           flags=()

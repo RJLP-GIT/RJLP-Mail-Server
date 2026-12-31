@@ -9,7 +9,7 @@ import { composer } from './composer.js';
 import { passkeyButton, passkeyPanel } from './passkeys.js';
 import { itemEditor, itemLabel, itemSummary, contactFields, feedPanel, bookingPanel } from './pim.js';
 import { personalView } from './personal.js';
-import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, importItems, profileFields, logoImage, headerLogo } from './ui.js';
+import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, importItems, profileFields, logoImage, headerLogo, timeZonePanel } from './ui.js';
 import { clean } from './compose.js';
 import { isDark, applyTheme, watchTheme, appearancePanel, setSiteStyle, icon, tool, avatar, nothing, pane, showMenu, closeMenu, tabs } from './frame.js';
 
@@ -1356,7 +1356,7 @@ async function itemsModule(module) {
   else if (state.extra && module === 'calendar' && mailbox.own && folder) {
     const base = `/users/${mailbox.id}`;
     detail = h('div', null, state.extra === 'links' ? feedPanel(ui, base, folder, await api('GET', base + '/calendars'))
-      : bookingPanel(ui, base, (await api('GET', base + '/booking')).page), button('Close', () => go({ extra: null })));
+      : bookingPanel(ui, base, await api('GET', base + '/booking')), button('Close', () => go({ extra: null })));
   } else if (state.extra === 'groups' && module === 'contacts' && mailbox.own) {
     detail = h('div', null, groupsPanel(`/users/${mailbox.id}`, await api('GET', `/users/${mailbox.id}/contactgroups`)),
       button('Close', () => go({ extra: null })));
@@ -1521,7 +1521,7 @@ async function settingsModule() {
   };
   return {
     ribbon: [[tool('mail', 'Back to mail', () => go({ module: 'mail' }))]],
-    panes: [pane('full', ...settingsTabs({ general: [details, appearancePanel(chrome,
+    panes: [pane('full', ...settingsTabs({ general: [details, timeZonePanel(api, act, me.id), appearancePanel(chrome,
       field('Reading pane', choice('pane', [['right', 'On the right'], ['bottom', 'At the bottom'], ['off', 'Off']])),
       toggle('compact', 'Compact message list'), toggle('conversations', 'Group messages into conversations (by subject, within a page)')),
       panel('Sending', field('Seconds to undo after sending', delay, 'From 0 (send at once) to 120.')),

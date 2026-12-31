@@ -19,7 +19,7 @@ public sealed class Bookings(MailStore store, Meetings meetings)
     /// <summary>The page and its owner, if the address is one that is taking bookings.</summary>
     public (User Owner, BookingPage Page)? Find(string slug) =>
         store.BookingAt(slug.ToLowerInvariant()) is { } found && found.Page.Enabled && store.GetUser(found.UserId) is { Enabled: true } owner
-            ? (owner, found.Page) : null;
+            ? (owner, store.ChosenTimeZone(owner.Id) is { Length: > 0 } zone ? found.Page with { TimeZone = zone } : found.Page) : null;
 
     private static TimeZoneInfo Zone(BookingPage page) =>
         TimeZoneInfo.TryFindSystemTimeZoneById(page.TimeZone, out var zone) ? zone : TimeZoneInfo.Utc;

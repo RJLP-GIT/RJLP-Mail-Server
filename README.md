@@ -3,7 +3,7 @@
 Your own mail, calendar and contacts server. Phones connect with **Exchange ActiveSync**, Outlook and other
 programs connect too, and everything is also available in a web browser. It runs on Windows and Linux.
 
-**Version 1.0.1.** This guide is for the people who use the server and those who look after it. Installation,
+**Version 1.1.0.** This guide is for the people who use the server and those who look after it. Installation,
 configuration and everything technical is in the [technical reference](TECHNICAL.md).
 
 ## Contents
@@ -319,7 +319,12 @@ anything in a mailbox being removed for good.
 
 ## Keeping it healthy
 
-- **Health** shows pass or fail for DNS, certificate, ports, disk space, the last backup and the scanners.
+- **Health** shows pass or fail for DNS, certificate, ports, disk space, the clock, the last backup and the scanners.
+- **Time zones:** set the default for everyone on *Server → Date and time*, and one mailbox's on its Profile page.
+  People set their own under *Settings → General* in webmail. Booking pages, reminders and emails from the server
+  use it.
+- **Date and time:** *Server → Date and time* shows the server's time and zone and whether the clock is right. A
+  clock more than 30 seconds out breaks authenticator codes; you are warned on the Home page and by alert.
 - **Updates:** the Home page tells you when a newer release is out.
 - **Uptime monitoring:** point your monitor at `https://your-server/healthz`. For graphs, set a monitoring
   token and read `/metrics`.

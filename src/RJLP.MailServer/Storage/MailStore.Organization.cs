@@ -79,6 +79,7 @@ public sealed partial class MailStore
           on_replies INTEGER NOT NULL, PRIMARY KEY(kind, target));
         """);
         Column("users", "profile_access", "TEXT NOT NULL DEFAULT ''");
+        Column("users", "time_zone", "TEXT NOT NULL DEFAULT ''");
     }
 
     /// <summary>The organisation's details; all empty until an administrator fills them in.</summary>

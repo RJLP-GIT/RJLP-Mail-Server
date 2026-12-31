@@ -75,7 +75,7 @@ public static class Restore
             using (var stream = (zip.GetEntry("manifest.json") ?? throw new InvalidDataException("This is not a backup of this server.")).Open())
                 manifest = JsonSerializer.Deserialize<BackupManifest>(stream)!;
             zip.GetEntry("database/mail.db")?.ExtractToFile(Path.Combine(folder, "mail.db"));
-            if (!databaseOnly) (zip.GetEntry("config/rjlp-mail-server.json") ?? zip.GetEntry("config/activesync.json"))?.ExtractToFile(Path.Combine(folder, "rjlp-mail-server.json"));
+            if (!databaseOnly) zip.GetEntry("config/rjlp-mail-server.json")?.ExtractToFile(Path.Combine(folder, "rjlp-mail-server.json"));
             foreach (var entry in databaseOnly ? [] : manifest.Files.Keys.ToList())
                 zip.GetEntry(entry)?.ExtractToFile(Path.Combine(folder, "system-" + SafeName(entry)));
         }

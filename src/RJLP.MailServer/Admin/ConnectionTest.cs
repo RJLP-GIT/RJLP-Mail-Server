@@ -20,9 +20,22 @@ public sealed record Check(string Area, string Name, string Status, string Detai
 /// connections in.
 /// </summary>
 public sealed class ConnectionTest(ServerOptions options, CertificateProvider certificates, DnsLookup dns, ImapServer imap,
-    SmtpServer smtp, IServer web, Backup.BackupService backups, Antivirus antivirus)
+    SmtpServer smtp, IServer web, Backup.BackupService backups, Antivirus antivirus, ClockCheck clock)
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
+    private async Task ClockAsync(List<Check> checks, CancellationToken ct)
+    {
+        var result = await clock.CheckAsync(ct);
+        var (status, detail) = result switch
+        {
+            null => ("off", "The clock is not compared with a time server."),
+            { OffsetSeconds: null } => ("warn", $"Could not ask {result.Server}: {result.Error}"),
+            _ when clock.Problem is { } problem => ("fail", problem),
+            _ => ("ok", $"Within {Math.Max(1, Math.Ceiling(Math.Abs(result.OffsetSeconds!.Value))):0} second(s) of {result.Server}.")
+        };
+        checks.Add(new Check("Server", "Clock", status, detail));
+    }
 
     /// <summary>Runs every check.</summary>
     public async Task<List<Check>> RunAsync(CancellationToken ct)
@@ -34,6 +47,7 @@ public sealed class ConnectionTest(ServerOptions options, CertificateProvider ce
         await ListenersAsync(checks, ct);
         Outlook(checks);
         Storage(checks);
+        await ClockAsync(checks, ct);
         await ScannersAsync(checks, ct);
         return checks;
     }

@@ -100,6 +100,23 @@ public static partial class AdminApi
             });
         });
 
+        // The time as this computer has it, and how that compares with the time server.
+        object Clock(ClockCheck clock, MailStore store)
+        {
+            var (now, zone) = (DateTime.UtcNow, TimeZoneInfo.Local);
+            return new
+            {
+                utc = now, zone = zone.Id, zoneName = zone.DisplayName, offsetMinutes = (int)zone.GetUtcOffset(now).TotalMinutes,
+                last = clock.Last, problem = clock.Problem, windows = OperatingSystem.IsWindows(), defaultZone = store.DefaultTimeZone()
+            };
+        }
+        api.MapGet("/clock", (ClockCheck clock, MailStore store) => Results.Json(Clock(clock, store)));
+        api.MapPost("/clock/check", async (HttpContext http, ClockCheck clock, MailStore store) =>
+        {
+            await clock.CheckAsync(http.RequestAborted);
+            return Results.Json(Clock(clock, store));
+        });
+
         api.MapGet("/alerts", (AlertService alerts) => Results.Json(new { settings = alerts.Settings, current = alerts.Current() }));
         api.MapPut("/alerts", (AlertSettings settings, HttpContext http, AlertService alerts) =>
         {

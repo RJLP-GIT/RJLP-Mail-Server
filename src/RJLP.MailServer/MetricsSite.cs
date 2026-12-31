@@ -21,7 +21,7 @@ internal static class MetricsSite
 
             var text = new StringBuilder();
             void Gauge(string name, string help, double value) => text.Append(CultureInfo.InvariantCulture,
-                $"# HELP activesync_{name} {help}\n# TYPE activesync_{name} gauge\nactivesync_{name} {value}\n");
+                $"# HELP rjlp_mail_{name} {help}\n# TYPE rjlp_mail_{name} gauge\nrjlp_mail_{name} {value}\n");
             var users = store.Users();
             var devices = users.SelectMany(u => store.Devices(u.Id)).ToList();
             var oldest = store.OldestQueued();

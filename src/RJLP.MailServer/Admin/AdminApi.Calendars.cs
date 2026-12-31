@@ -12,9 +12,12 @@ public sealed record PublishRequest(bool BusyOnly);
 /// <summary>Following calendars by web address, sharing one by link and the booking page. In webmail, for the owner only.</summary>
 public static partial class AdminApi
 {
+    // Empty, or a zone this computer knows.
+    private static bool KnownZone(string zone) => zone.Length == 0 || zone.Length <= 64 && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _);
     private static void MapCalendars(RouteGroupBuilder api)
     {
-        api.MapGet("/users/{id:long}/booking", (long id, MailStore store) => Results.Json(new { page = store.BookingOf(id) }));
+        api.MapGet("/users/{id:long}/booking", (long id, MailStore store) =>
+            Results.Json(new { page = store.BookingOf(id), zone = store.ChosenTimeZone(id) }));
 
         api.MapPut("/users/{id:long}/booking", (long id, BookingPage page, MailStore store) =>
         {

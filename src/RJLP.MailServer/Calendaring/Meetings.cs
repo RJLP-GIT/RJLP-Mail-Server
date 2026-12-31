@@ -269,7 +269,7 @@ public sealed class Meetings(MailStore store, Delivery delivery)
             invite.Organizer.Length > 0 && store.FindRecipient(invite.Organizer)?.Id != organizer.Id) return;
         invite = invite with { Organizer = organizer.Email, OrganizerName = organizer.DisplayName };
         var raw = Compose(organizer, others.Select(a => a.Email), (cancel ? "Canceled: " : "") + invite.Subject,
-            $"{invite.Subject}\r\n{(invite.AllDay ? invite.Start.ToString("D", CultureInfo.InvariantCulture) : invite.Start.ToString("f", CultureInfo.InvariantCulture) + " UTC")}\r\n{invite.Location}\r\n\r\n{invite.Description}", invite);
+            $"{invite.Subject}\r\n{(invite.AllDay ? invite.Start.ToString("D", CultureInfo.InvariantCulture) : store.LocalTime(organizer.Id, invite.Start))}\r\n{invite.Location}\r\n\r\n{invite.Description}", invite);
         try { delivery.Route(organizer.Email, others.Select(a => a.Email), raw, organizer); }
         catch (MailRefusedException) { /* logged by Delivery; the event is saved either way */ }
     }

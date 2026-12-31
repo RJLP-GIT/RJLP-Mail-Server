@@ -50,7 +50,7 @@ public static class ResourceBooking
             {
                 // A booking moved onto a taken time gives up its old one, which the organizer no longer wants.
                 if (existing is { } old) store.DeleteItem(resource.Id, old.Item.Id);
-                return Answer(resource, invite, organizer!.Email, false, $"It is already booked from {busy:yyyy-MM-dd HH:mm} UTC.");
+                return Answer(resource, invite, organizer!.Email, false, $"It is already booked from {store.LocalTime(organizer.Id, busy)}.");
             }
             fields.RemoveAll(f => f.Name is "Calendar:BusyStatus" or "Calendar:ResponseType" or "Calendar:Reminder");
             fields.Add(new WbxmlNode("Calendar:BusyStatus", 2));

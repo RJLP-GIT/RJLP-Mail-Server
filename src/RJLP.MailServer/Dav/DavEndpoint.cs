@@ -18,7 +18,7 @@ public sealed class DavEndpoint(MailStore store, ServerOptions options, Authenti
     private static readonly XNamespace D = "DAV:", C = "urn:ietf:params:xml:ns:caldav", A = "urn:ietf:params:xml:ns:carddav",
         S = "http://calendarserver.org/ns/";
 
-    private const string TokenPrefix = "urn:activesync:sync:";
+    private const string TokenPrefix = "urn:rjlp-mail:sync:";
     private const int MaxResource = 1_000_000;
 
     /// <summary>Methods the endpoint answers.</summary>

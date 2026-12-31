@@ -33,7 +33,7 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
     private const string Stamp = "yyyyMMdd-HHmmss";
     private readonly SemaphoreSlim _busy = new(1, 1);
 
-    [GeneratedRegex(@"^(?:rjlp-mail|activesync)-(full|diff)-(\d{8}-\d{6})(?:-of-(\d{8}-\d{6}))?\.(zip|zip\.enc)$")]
+    [GeneratedRegex(@"^rjlp-mail-(full|diff)-(\d{8}-\d{6})(?:-of-(\d{8}-\d{6}))?\.(zip|zip\.enc)$")]
     private static partial Regex NamePattern();
 
     /// <summary>The last run since start-up.</summary>

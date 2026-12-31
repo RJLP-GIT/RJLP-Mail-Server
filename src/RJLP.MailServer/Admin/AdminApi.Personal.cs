@@ -6,6 +6,9 @@ using RJLP.MailServer.Storage;
 
 namespace RJLP.MailServer.Admin;
 
+/// <summary>A time zone to use; empty for none of its own.</summary>
+public sealed record ZoneChoice(string? Zone);
+
 /// <summary>An answer to an invitation: accept, tentative or decline.</summary>
 public sealed record MeetingReply(string? Answer);
 /// <summary>A signature or template to add (no id) or change.</summary>
@@ -23,6 +26,18 @@ public static partial class AdminApi
 {
     private static void MapPersonal(RouteGroupBuilder api)
     {
+        api.MapGet("/users/{id:long}/timezone", (long id, MailStore store) =>
+            Results.Json(new { own = store.OwnTimeZone(id), usual = store.DefaultTimeZone() }));
+
+        api.MapPut("/users/{id:long}/timezone", (long id, ZoneChoice choice, MailStore store) =>
+        {
+            var zone = choice.Zone?.Trim() ?? "";
+            if (store.GetUser(id) is null) return Fail("No such mailbox.", 404);
+            if (!KnownZone(zone)) return Fail("Unknown time zone.");
+            store.SetTimeZone(id, zone);
+            return Results.Json(Done);
+        });
+
         // Recipients offered while writing: this mailbox's contacts and the directory of this server.
         api.MapGet("/users/{id:long}/addresses", (long id, string? q, MailStore store) =>
             store.GetUser(id) is { } owner ? Results.Json(Recipients(store, owner, q)) : Fail("No such mailbox.", 404));

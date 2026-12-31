@@ -128,6 +128,8 @@ public static class ServerHost
         services.AddSingleton<SmtpServer>();
         services.AddHostedService(p => p.GetRequiredService<SmtpServer>());
         services.AddHostedService<OutboundWorker>();
+        services.AddSingleton<ClockCheck>();
+        services.AddHostedService(p => p.GetRequiredService<ClockCheck>());
         services.AddSingleton<AlertService>();
         services.AddHostedService(p =>
         {

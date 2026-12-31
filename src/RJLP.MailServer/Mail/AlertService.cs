@@ -18,7 +18,7 @@ public sealed record Alert(string Key, string Subject, string Text);
 
 /// <summary>Watches for problems and sends mail about them, at most once a day for each.</summary>
 public sealed class AlertService(MailStore store, ServerOptions options, Delivery delivery, Antivirus antivirus, CertificateProvider certificates,
-    BackupService backups, ILogger<AlertService> log) : BackgroundService
+    BackupService backups, ClockCheck clock, ILogger<AlertService> log) : BackgroundService
 {
     /// <summary>The saved settings.</summary>
     public AlertSettings Settings => store.GetMeta("alerts") is { } json
@@ -36,10 +36,10 @@ public sealed class AlertService(MailStore store, ServerOptions options, Deliver
         var expires = certificates.Leaf.NotAfter.ToUniversalTime();
         if (settings.CertificateDays > 0 && expires < DateTime.UtcNow.AddDays(settings.CertificateDays))
             found.Add(new Alert("certificate", "The server certificate is about to expire",
-                $"It expires on {expires:yyyy-MM-dd HH:mm} UTC. Phones and mail programs stop connecting after that."));
+                $"It expires on {store.LocalTime(0, expires)}. Phones and mail programs stop connecting after that."));
 
         if (backups.LastResult is { Ok: false } failed)
-            found.Add(new Alert("backup", "A backup failed", $"{failed.Time:yyyy-MM-dd HH:mm} UTC: {failed.Message}"));
+            found.Add(new Alert("backup", "A backup failed", $"{store.LocalTime(0, failed.Time)}: {failed.Message}"));
 
         if (settings.DiskFreeMb > 0 && FreeMegabytes() is { } free && free < settings.DiskFreeMb)
             found.Add(new Alert("disk", "The server is running out of disk space",
@@ -47,11 +47,12 @@ public sealed class AlertService(MailStore store, ServerOptions options, Deliver
 
         if (settings.QueueMinutes > 0 && store.OldestQueued() is { } oldest && oldest < DateTime.UtcNow.AddMinutes(-settings.QueueMinutes))
             found.Add(new Alert("queue", "Mail is stuck in the outgoing queue",
-                $"A message has been waiting since {oldest:yyyy-MM-dd HH:mm} UTC. See Mail queue in the administration pages."));
+                $"A message has been waiting since {store.LocalTime(0, oldest)}. See Mail queue in the administration pages."));
         if (options.Antivirus.Enabled && antivirus.Version() is null)
             found.Add(new Alert("antivirus", "The virus scanner cannot be reached",
                 $"clamd at {options.Antivirus.Host}:{options.Antivirus.Port} does not answer. " + (options.Antivirus.AcceptUnscanned
                     ? "Mail is being accepted without a virus check." : "Mail is being turned away until it does.")));
+        if (clock.Problem is { } wrong) found.Add(new Alert("clock", "The server's clock is wrong", wrong));
         return found;
     }
 

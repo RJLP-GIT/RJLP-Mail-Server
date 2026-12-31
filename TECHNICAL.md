@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 1.0.1.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 1.1.0.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 
@@ -127,10 +127,10 @@ The Windows script runs the service as the restricted account `NT SERVICE\RJLPMa
 firewall. Settings and mail are kept under `ProgramData` because Windows does not let services write inside
 `Program Files`; `config-location.txt` next to the program names the configuration file.
 
-The Linux script creates an unprivileged `activesync` user. Everything is reachable from
+The Linux script creates an unprivileged `rjlp-mail` user. Everything is reachable from
 `/etc/rjlp-mail-server`. (Programs do not usually live in `/etc`; the script keeps them owned by root and
 labels them for SELinux. Mail stays in `/var/lib`.) On Linux run commands that change data as the service
-user: `sudo -u activesync rjlp-mail-server user list`.
+user: `sudo -u rjlp-mail rjlp-mail-server user list`.
 
 ### Choosing the folders
 
@@ -181,7 +181,7 @@ For Docker, create `rjlp-mail-server.json` in the data volume with `"DataDirecto
 `"Admin": { "Address": "0.0.0.0" }`, then publish the admin port to the host only:
 
 ```
-docker run -d --restart unless-stopped -v activesync:/data \
+docker run -d --restart unless-stopped -v rjlp-mail:/data \
   -p 25:25 -p 80:80 -p 443:443 -p 587:587 -p 127.0.0.1:8443:8443 rjlp-mail-server
 ```
 
@@ -1131,7 +1131,7 @@ server restarts. To restore a file from elsewhere, copy it (and its full backup)
 
 **Restore on the command line** (also for a new machine): stop the server, then run
 `rjlp-mail-server backup restore <file>`. On Linux run it as the service user
-(`sudo -u activesync rjlp-mail-server backup restore <file>`), or the server cannot open the restored files.
+(`sudo -u rjlp-mail rjlp-mail-server backup restore <file>`), or the server cannot open the restored files.
 
 Restoring replaces what is there; replaced files are kept with `.before-restore` added. Phones synchronize
 again from the start. Certificates are put in the data directory and the configuration is pointed at them;
@@ -1229,19 +1229,20 @@ checked; if the new version does not answer, the previous program is put back. D
 automatically, so that no mail is lost; to do that, stop the service and copy the files from `before-upgrade`.
 This does not replace [backups](#backup-and-restore). The database is updated on start.
 
-### From ActiveSync-Server
+## Date and time
 
-A server installed under the earlier name is moved across once, from an unpacked release package. Back it up first,
-and remove ClamAV and Spam Scanner on the old *Settings → Modules* page.
+The server compares its clock with a time server (`Time.Server`, `pool.ntp.org` unless changed) when it starts and
+every hour, by SNTP over UDP port 123. More than 30 seconds out is shown on the Home page, *Health* and *Server →
+Date and time*, and sent by [alert](#protection-and-alerts). The server never sets the clock itself: that is the
+operating system's job. Set `Time.Server` to nothing to switch the comparison off, or to your own time server
+(`name` or `name:port`).
 
-```
-Windows:  .\deploy\migrate-from-activesync.ps1
-Linux:    sudo deploy/migrate-from-activesync.sh
-```
+### Time zones of mailboxes
 
-Settings and mail are copied to the RJLP-Mail Server folders and the old service is disabled; its folders are left
-as they were. Everyone signs in to the web pages again; phones and mail programs carry on as before. Afterwards
-take a new full backup and add the scanner modules again.
+A mailbox uses its own zone, else the default set under *Server → Date and time*. It decides the hours a booking page
+offers, the times in reminders sent while webmail is closed, and the times written into invitations, notices and
+alerts from the server (alerts use the default). With neither set, a booking page keeps the zone it was made in and
+mail says UTC. The webmail and administration pages themselves still show times as the device in use has them.
 
 ## Security
 

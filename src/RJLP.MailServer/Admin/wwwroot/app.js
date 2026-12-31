@@ -10,7 +10,7 @@
 import { mailView, openMessage } from './mailbox.js';
 import { pimView, openItem } from './pim.js';
 import { personalView } from './personal.js';
-import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, profileFields, logoImage, headerLogo } from './ui.js';
+import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, zoneSelect, timeZonePanel, profileFields, logoImage, headerLogo } from './ui.js';
 import { modulesArea } from './modules.js';
 import { upgradePage } from './upgrade.js';
 import { migrationPage } from './migration.js';
@@ -44,7 +44,7 @@ const areas = [['Home', 'home', ['dashboard']],
   ['Access', 'key', ['admins', 'roles', 'tokens', 'account']],
   ['Mail flow', 'mail', ['queue', 'trace', 'blocked', 'dns', 'reports']],
   ['Settings', 'settings', ['settings', 'network', 'delivery', 'security', 'signin', 'modules', 'certificate', 'customization']],
-  ['Server', 'server', ['connection', 'backups', 'alerts', 'logs', 'updates']]];
+  ['Server', 'server', ['connection', 'clock', 'backups', 'alerts', 'logs', 'updates']]];
 const lastIn = {};        // the page last open in each area
 const extra = () => ({ api, act, go, show });
 // Address fragment -> [title, render, drawing, what it is for, who may open it]. Who is "full" for full
@@ -73,6 +73,7 @@ const pages = {
   certificate: ['Certificate', certificate, 'certificate', "Let's Encrypt and your own", ['server']],
   customization: ['Customization', customization, 'palette', 'Names, logo, look and signatures', ['customization']],
   connection: ['Health', health, 'heart', 'Whether everything answers', ['monitoring']],
+  clock: ['Date and time', clockPage, 'clock', "The server's clock and time zone", ['monitoring']],
   backups: ['Backups', backups, 'archive', 'Back up and restore', ['backups']],
   alerts: ['Alerts', alertsPage, 'bell', 'Warnings by email', ['monitoring']],
   logs: ['Logs', logs, 'log', 'What the server has been doing', ['monitoring']],
@@ -521,6 +522,7 @@ function profileTab(user, folders, contact) {
       field('Delete mail older than (days)', retention, 'Empty follows the server setting; 0 keeps mail for ever.'),
       check('Legal hold', hold),
       h('p', { class: 'muted' }, 'While held, nothing is removed for good: deleted and changed mail is kept, retention and automatic emptying stop, and the mailbox cannot be deleted. Export the mailbox to get what was deleted.'))),
+    timeZonePanel(api, act, user.id),
     contact && contactPanel(user, contact),
     panel('Set up a phone', h('p', { class: 'muted' }, 'A sheet with the settings and a QR code, to print or send.'),
       h('div', { class: 'actions' }, button('Setup sheet', () => go('setup')))),
@@ -722,6 +724,7 @@ const settingIndex = [
   ['Smart host', 'delivery'], ['DKIM selector', 'delivery'], ['DNS server', 'delivery'], ['SPF, DKIM and DMARC checks', 'delivery'],
   ['Greylisting and DNS blocklists', 'delivery'], ['Deleted item recovery, retention and quota warnings', 'delivery'],
   ['Journaling and winmail.dat', 'delivery'], ['Disclaimer', 'delivery'], ['Large files as links', 'delivery'], ['Send a test message', 'delivery'],
+  ['Time server', 'settings'], ['Clock and time zone', 'clock'], ['Default time zone for mailboxes', 'clock'],
   ['Lockout and failed sign-ins', 'security'], ['Device provisioning and screen lock', 'security'], ['Password rules', 'security'],
   ['Allowed networks and countries', 'security'], ['Sending limits', 'security'],
   ['Active Directory or LDAP', 'signin'], ['Single sign-on (OpenID Connect)', 'signin'], ['Webmail', 'signin'], ['ActiveSync 16', 'signin'],
@@ -897,6 +900,8 @@ async function settings(category) {
         setting('updates', 'repository', 'GitHub repository', 'As owner/name.'),
         setting('updates', 'token', 'GitHub access token', 'Needed while the repository is private; read access to its contents is enough. Empty keeps the stored one.', 'secret'),
         check('Forget the stored token', forget)),
+      panel('Date and time',
+        setting('time', 'server', 'Time server', 'The clock is compared with it every hour; see Server, Date and time. Empty turns this off.')),
       panel('Monitoring',
         setting('monitoring', 'token', 'Token for /metrics', 'At least 20 characters. Empty turns the figures off.'))],
     network: [
@@ -1055,6 +1060,56 @@ async function settings(category) {
 const verdicts = { ok: 'Pass', warn: 'Check', fail: 'Fail', off: 'Off' };
 
 // One screen of passes and failures. Run when the page opens: it looks names up and connects to every port.
+// The zone of mailboxes that have not chosen one.
+function defaultZonePanel(current) {
+  const zone = zoneSelect(current, 'Not set');
+  return panel('Default time zone for mailboxes',
+    h('p', { class: 'muted' }, 'For mailboxes without their own, set on their Profile page or by the owner in webmail. Booking pages, ' +
+      'reminders and the times in mail from the server go by it. When not set, a booking page keeps the zone it was made in and mail says UTC.'),
+    form(() => act(() => api('PUT', '/organization/timezone', { zone: zone.value }), 'Saved.'), 'Save default', field('Time zone', zone)));
+}
+
+// The server's clock and time zone, and how far the clock is from a time server.
+async function clockPage() {
+  let c = await api('GET', '/clock');
+  if (!c.last) c = await api('POST', '/clock/check');
+  const ahead = Date.parse(c.utc) - Date.now();  // the server's clock compared with this computer's
+  const sign = c.offsetMinutes < 0 ? '−' : '+';
+  const offset = `UTC${sign}${String(Math.floor(Math.abs(c.offsetMinutes) / 60)).padStart(2, '0')}:${String(Math.abs(c.offsetMinutes) % 60).padStart(2, '0')}`;
+  const local = h('b'), utc = h('dd');
+  const tick = () => {
+    if (local.textContent && !local.isConnected) return clearInterval(timer);
+    const now = Date.now() + ahead;
+    // Shifted by the server's offset and shown as UTC, so that it reads as a clock on the server would.
+    local.textContent = new Date(now + c.offsetMinutes * 60000).toLocaleString([], { timeZone: 'UTC', dateStyle: 'full', timeStyle: 'medium' });
+    utc.textContent = new Date(now).toISOString().slice(0, 19).replace('T', ' ');
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+  const last = c.last;
+  const verdict = !last ? h('p', { class: 'muted' }, 'The clock is not compared with a time server.')
+    : last.offsetSeconds === null ? h('p', { class: 'warning-text' }, `Could not ask ${last.server}: ${last.error}`)
+    : c.problem ? h('p', { class: 'danger-text' }, c.problem)
+    : h('p', { class: 'ok-text' }, `The clock is right: ${Math.abs(last.offsetSeconds).toFixed(1)} second(s) from ${last.server}.`);
+  return [
+    panel('Server time', h('p', null, local), h('dl', null,
+      h('dt', null, 'Time zone'), h('dd', null, `${c.zoneName} (${c.zone}, ${offset} now)`),
+      h('dt', null, 'UTC'), utc,
+      h('dt', null, 'This computer'), h('dd', null, Math.abs(ahead) < 5000 ? 'Agrees with the server.'
+        : `${Math.round(Math.abs(ahead) / 1000)} seconds ${ahead > 0 ? 'behind' : 'ahead of'} the server.`))),
+    can('customization') && defaultZonePanel(c.defaultZone),
+    panel('Accuracy', verdict, last && h('p', { class: 'muted' }, `Checked ${when(last.time)}.`),
+      h('div', { class: 'actions' }, button('Check now', () => act(() => api('POST', '/clock/check'), '')),
+        allowed('settings') && button('Choose the time server', () => go('settings')))),
+    panel('Changing the clock or time zone', h('p', { class: 'muted' },
+      'These belong to the operating system. On the server, as an administrator:'),
+      h('pre', { class: 'mail' }, c.windows
+        ? 'w32tm /resync                    set the clock now\ntzutil /l                        list time zones\ntzutil /s "Eastern Standard Time"'
+        : 'timedatectl set-ntp true         keep the clock right\ntimedatectl list-timezones\nsudo timedatectl set-timezone America/New_York'),
+      h('p', { class: 'muted' }, 'Restart the mail server after changing the time zone.'))
+  ];
+}
+
 async function health() {
   const storage = await api('GET', '/storage');
   const places = table(['What', 'Where', 'Free on that disk'], storage.locations.map(l => [l.name,

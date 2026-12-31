@@ -52,7 +52,7 @@ public sealed class SignInLog(MailStore store, ServerOptions options, IServicePr
         var administrator = who.StartsWith("admin:", StringComparison.Ordinal);
         var name = administrator ? $"the administrator {who["admin:".Length..]}" : who;
         var text = $"{(administrator ? "Administrator " + who["admin:".Length..] : who)} signed in with {program} from " +
-                   $"{address}, a place not seen before, at {DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC.";
+                   $"{address}, a place not seen before, at {store.LocalTime(administrator ? 0 : store.FindUser(who)?.Id ?? 0, DateTime.UtcNow)}.";
         try
         {
             if (!administrator)

@@ -29,6 +29,7 @@ public static partial class AdminApi
             organization = store.Organization(),
             logo = store.Logo(),
             appearance = store.Appearance(),
+            timeZone = store.DefaultTimeZone(),
             policy = store.DefaultProfilePolicy(),
             signsOnServer = store.SignsOnServer(),
             templates = store.SignatureTemplates(),
@@ -60,6 +61,15 @@ public static partial class AdminApi
             if (!Colour(next.Accent) || !Colour(next.Suite) || !Colour(next.Rail)) return Fail("Colours are written as #rrggbb.");
             store.SetAppearance(next);
             Audit(http, "changed the default appearance");
+            return Results.Json(Done);
+        });
+
+        api.MapPut("/organization/timezone", (ZoneChoice choice, HttpContext http, MailStore store) =>
+        {
+            var zone = choice.Zone?.Trim() ?? "";
+            if (!KnownZone(zone)) return Fail("Unknown time zone.");
+            store.SetDefaultTimeZone(zone);
+            Audit(http, $"set the default time zone to {(zone.Length > 0 ? zone : "none")}");
             return Results.Json(Done);
         });
 

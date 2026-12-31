@@ -85,7 +85,7 @@ public static class MailboxExport
 
     private static string Todo(TaskForm t, string id) => Lines([
         "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//RJLP-Mail Server//Export//EN",
-        "BEGIN:VTODO", $"UID:{id}@activesync-server", "DTSTAMP:" + DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture),
+        "BEGIN:VTODO", $"UID:{id}@rjlp-mail-server", "DTSTAMP:" + DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture),
         t.DueDate is null ? null : "DUE;VALUE=DATE:" + t.DueDate.Replace("-", ""),
         "PRIORITY:" + (t.Importance == 2 ? 1 : t.Importance == 0 ? 9 : 5),
         "STATUS:" + (t.Complete ? "COMPLETED" : "NEEDS-ACTION"),
@@ -129,7 +129,7 @@ public static class MailboxExport
         var rule = e.Repeat is "daily" or "weekly" or "monthly" or "yearly" ? "RRULE:FREQ=" + e.Repeat.ToUpperInvariant() : null;
         return Lines([
             "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//RJLP-Mail Server//Export//EN",
-            "BEGIN:VEVENT", $"UID:{id}@activesync-server", "DTSTAMP:" + Utc(DateTime.UtcNow),
+            "BEGIN:VEVENT", $"UID:{id}@rjlp-mail-server", "DTSTAMP:" + Utc(DateTime.UtcNow),
             e.AllDay ? "DTSTART;VALUE=DATE:" + Day(e.Start) : "DTSTART:" + Utc(e.Start),
             e.AllDay ? "DTEND;VALUE=DATE:" + Day(e.End > e.Start ? e.End : e.Start.AddDays(1)) : "DTEND:" + Utc(e.End),
             rule, Field("SUMMARY", e.Subject), Field("LOCATION", e.Location), Field("DESCRIPTION", e.Notes),
