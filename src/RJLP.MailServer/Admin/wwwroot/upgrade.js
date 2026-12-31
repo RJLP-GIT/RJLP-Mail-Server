@@ -41,7 +41,7 @@ export async function upgradePage(api, act, refresh) {
         { waiting: `Waiting to install ${d.job.version}…`, running: `Installing ${d.job.version}. The server restarts; you will be asked to sign in again.`,
           ok: `Version ${d.job.version} was installed.`, failed: `Installing ${d.job.version} failed. The previous version was kept or put back.` }[d.job.state]),
       d.job.log && h('pre', { class: 'log' }, d.job.log)),
-    panel('From GitHub', h('p', { class: 'muted' }, `Releases of ${d.repository}.${d.hasToken ? '' : ' A private repository needs an access token, under Settings.'}`),
+    panel('From GitHub', h('p', { class: 'muted' }, `Releases of ${d.repository}.`),
       d.error && h('p', { class: 'warning-text' }, d.error), ...released,
       button('Check now', () => working('Checking…', () => api('GET', '/upgrade?check=true')))),
     panel('From a file', h('p', { class: 'muted' }, `The release package for this computer: rjlp-mail-server-<version>-${d.platform}${d.platform.startsWith('win') ? '.zip' : '.tar.gz'}. Only install packages you trust: what is in them runs with full control of this computer.`),

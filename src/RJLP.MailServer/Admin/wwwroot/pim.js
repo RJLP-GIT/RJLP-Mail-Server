@@ -208,7 +208,7 @@ function eventEditor(ui, folder, item) {
   const toggle = () => { timed.hidden = allDay.checked; days.hidden = !allDay.checked; from.required = to.required = !allDay.checked; };
   allDay.addEventListener('change', toggle);
   toggle();
-  return panel(item.id ? 'Edit event' : 'New event', form(() => saveItem(ui, folder, item, {
+  const values = () => ({
     subject: title.value, location: place.value, allDay: allDay.checked,
     start: allDay.checked ? `${fromDay.value}T00:00:00Z` : new Date(from.value).toISOString(),
     end: allDay.checked ? addDays(`${toDay.value}T00:00:00Z`, 1) : new Date(to.value).toISOString(),
@@ -216,8 +216,12 @@ function eventEditor(ui, folder, item) {
     reminderMinutes: reminder.value === '' ? null : Number(reminder.value), repeat: repeat.value, notes: notes.value,
     category: category.value,
     ...(organizing ? { attendees: addresses() } : {})
-  }), 'Save event', field('Title', title), field('Location', place), check('All day', allDay), timed, days,
+  });
+  const node = panel(item.id ? 'Edit event' : 'New event', form(() => saveItem(ui, folder, item, values()), 'Save event', field('Title', title), field('Location', place), check('All day', allDay), timed, days,
   field('Repeats', repeat), field('Reminder (minutes before)', reminder, 'Empty for none.'), meeting, field('Category', category), field('Notes', notes)), cancelEdit(ui));
+  // What has been entered so far, for carrying on in another window.
+  node.values = values;
+  return node;
 }
 
 function taskEditor(ui, folder, item) {

@@ -76,7 +76,7 @@ public sealed partial class UpdateService(ServerOptions options, ILogger<UpdateS
             using var request = Ask($"https://api.github.com/repos/{options.Updates.Repository}/releases/latest", "application/vnd.github+json");
             using var response = await Http.SendAsync(request, ct);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-                throw new ArgumentException("No release was found. A private repository needs an access token (Settings).");
+                throw new ArgumentException("No release was found. Check the repository name under Settings; a private one also needs an access token.");
             response.EnsureSuccessStatusCode();
             _checked = (DateTime.UtcNow, Parse(await response.Content.ReadAsStringAsync(ct)), null);
         }

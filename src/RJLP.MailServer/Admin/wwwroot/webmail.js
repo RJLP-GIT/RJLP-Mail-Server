@@ -42,14 +42,16 @@ let drafts = 0;         // numbers the messages being written
 let view = null;        // the mail list on screen, for the keyboard and the right-click menu
 
 // A message opened in its own window shows only the form.
-const popup = location.hash.startsWith('#compose=');
+// So does an appointment moved to one.
+const eventWindow = location.hash === '#event';
+const popup = eventWindow || location.hash.startsWith('#compose=');
 
 const api = client('/mail/api', () => start(), () => quiet ? { 'X-Background': '1' } : {});
 const act = actions(() => render());
 const ui = {
   h, api, apiBase: '/mail/api', own: true, shared: false, password, act, say, button, field, input, box, check, select, panel, table,
   form, show: () => render(), when, size, readFile,
-  closed: () => { state.editing = null; },
+  closed: () => { if (eventWindow) return closeEventWindow(); state.editing = null; },
   get userId() { return me?.id; },
   get userEmail() { return me?.email; }
 };
@@ -339,6 +341,7 @@ async function render() {
     layout();
     renderDock();
     renderWindow();
+    renderEvent();
   } catch (error) { if (turn === drawing) say(error.message, true); }
 }
 
@@ -666,6 +669,57 @@ addEventListener('keydown', e => {
   document.querySelector('#compose-window .modal-close')?.click();
 }, true);
 
+// A new appointment is written the same way, in a window in the middle of the page.
+function renderEvent() {
+  const d = state.module === 'calendar' && state.editing?.popped ? state.editing : null;
+  const open = document.getElementById('event-window');
+  const wanted = d ? String(d.serial) : null;
+  if (!state.draft?.popped) for (const under of [ribbon, main, nav]) under.inert = Boolean(wanted);
+  if (open?.dataset.serial === wanted) return;
+  open?.remove();
+  if (!d) return;
+  const discard = () => {
+    if (d.changed && !confirm('Discard this appointment?')) return;
+    state.editing = null;
+    render();
+  };
+  // Anything typed or picked, in any field, is worth asking about before it is thrown away.
+  d.node.addEventListener('input', () => d.changed = true);
+  const shut = button('×', discard, 'modal-close');
+  shut.title = 'Close (Esc)';
+  shut.ariaLabel = 'Close';
+  const node = h('div', { id: 'event-window', class: 'modal-back' },
+    h('div', { class: 'modal', role: 'dialog', ariaModal: 'true', ariaLabel: 'New appointment' }, shut,
+      h('div', { class: 'compose-tools' }, button('Open in new window', () => popOutEvent(d))), d.node));
+  node.dataset.serial = wanted;
+  document.body.append(node);
+  node.querySelector('input')?.focus();
+}
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || document.querySelector('.menu')) return;
+  document.querySelector('#event-window .modal-close')?.click();
+}, true);
+
+// Carries on in a separate window, which asks this one for what has been entered.
+function popOutEvent(d) {
+  const child = window.open('', '_blank', 'popup,width=720,height=820');
+  if (!child) return say('Allow pop-up windows for this site to write in a separate window.', true);
+  let data = d.item.data;
+  // A time left half filled in cannot be carried over; the window starts from the day chosen.
+  try { data = d.node.values(); } catch { }
+  window.eventHandoff = { folder: d.editor, data };
+  child.location = '/mail#event';
+  state.editing = null;
+  render();
+}
+
+function closeEventWindow() {
+  if (window.opener && !window.opener.closed) window.opener.postMessage({ webmail: 'changed' }, location.origin);
+  close();
+  // A window the browser will not let a page close.
+  main.replaceChildren(pane('full', h('p', null, 'You can close this window.')));
+}
+
 const composing = () => ({
   ui, me, senders: mailboxes.filter(m => m.sendAs), undoSeconds,
   current: d => state.draft === d,
@@ -772,6 +826,13 @@ async function popOut() {
 
 async function startPopup() {
   document.body.classList.add('popup');
+  if (eventWindow) {
+    const handed = window.opener?.eventHandoff;
+    document.title = 'New appointment';
+    return main.replaceChildren(pane('full', handed
+      ? itemEditor(ui, handed.folder, { id: null, data: JSON.parse(JSON.stringify(handed.data)) })
+      : h('p', null, 'Start the appointment again from the calendar.')));
+  }
   const wanted = location.hash.slice('#compose='.length);
   let values = {};
   if (wanted !== 'new') {
@@ -795,7 +856,9 @@ function finishPopup(result) {
   announce(result);
 }
 addEventListener('message', e => {
-  if (e.origin !== location.origin || e.data?.webmail !== 'sent' || !me) return;
+  if (e.origin !== location.origin || !me || popup) return;
+  if (e.data?.webmail === 'changed') return render();
+  if (e.data?.webmail !== 'sent') return;
   announce(e.data.result);
   render();
 });
@@ -1181,6 +1244,11 @@ function reader(m, base) {
     files.length > 0 && h('div', { class: 'actions' }, files, m.attachments.filter(a => !a.inline).length > 1 &&
       h('a', { class: 'button', href: `/mail/api${base}/messages/${m.id}/attachments.zip` }, 'Download all (.zip)')),
     m.meeting && invitation(ui, base, m),
+    m.booking && h('div', { class: 'held' }, h('span', null, 'Booked from your booking page.'),
+      button('Send calendar invite', async () => {
+        try { say((await api('POST', `${base}/messages/${m.id}/booking`)).message); }
+        catch (error) { say(error.message, true); }
+      }, 'primary')),
     m.receipt && m.mailbox === me.id && h('div', { class: 'held' }, h('span', null, `${m.receipt} asked to be told when you read this.`),
       button('Send receipt', () => act(() => api('POST', `${base}/messages/${m.id}/receipt`, { send: true }), 'Receipt sent.'), 'primary'),
       button('Do not send', () => act(() => api('POST', `${base}/messages/${m.id}/receipt`, { send: false })))),
@@ -1322,7 +1390,9 @@ async function itemsModule(module) {
   else items.sort((a, b) => String(itemLabel(module, a.data)).localeCompare(String(itemLabel(module, b.data))));
   const selected = items.find(i => i.id === state.item);
   const writable = folder && folder.canWrite !== false;
-  const edit = item => go({ item: item.id, editing: { item, folder: folder.id }, adding: false, extra: null });
+  // A new appointment opens over the calendar; everything else in the reading pane.
+  const edit = item => go({ item: item.id, adding: false, extra: null, editing: { item, folder: folder.id,
+    popped: module === 'calendar' && !item.id, serial: ++drafts, editor: { id: folder.id, kind: folder.kind, own: mailbox.own } } });
   const remove = (item = selected) => confirm('Delete this item? Phones remove it too.') && act(async () => {
     await api('DELETE', `/folders/${folder.id}/items/${item.id}`);
     state.item = state.editing = null;
@@ -1352,7 +1422,7 @@ async function itemsModule(module) {
       await api('POST', `/users/${mailbox.id}/folders`, { name: name.value, kind: folderKinds[module] });
       state.adding = false;
     }, 'Folder created.'), 'Create', field('Name', name)), button('Cancel', () => go({ adding: false })));
-  } else if (editing) detail = editing.node;
+  } else if (editing && !editing.popped) detail = editing.node;
   else if (state.extra && module === 'calendar' && mailbox.own && folder) {
     const base = `/users/${mailbox.id}`;
     detail = h('div', null, state.extra === 'links' ? feedPanel(ui, base, folder, await api('GET', base + '/calendars'))

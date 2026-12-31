@@ -404,7 +404,20 @@ public static partial class AdminApi
             return Results.File(Zip(mime), "application/zip", $"attachments-{messageId}.zip");
         });
 
-        api.MapGet("/users/{id:long}/mail/messages/{messageId:long}", (long id, long messageId, HttpContext http, MailStore store) =>
+        api.MapPost("/users/{id:long}/mail/messages/{messageId:long}/booking",
+            (long id, long messageId, HttpContext http, MailStore store, Calendaring.Bookings bookings) =>
+        {
+            if (store.GetRaw(id, messageId) is not { } raw) return Fail("No such message.", 404);
+            using var mime = EmailData.Parse(raw);
+            if (mime.Headers["X-RJLP-Booking"] is not { } code || bookings.Booked(code)?.Request.UserId != id)
+                return Fail("That is not a booking.", 404);
+            var (done, message) = bookings.SendInvite(code);
+            if (!done) return Fail(message);
+            Audit(http, $"sent a booking invitation for {store.GetUser(id)?.Email}");
+            return Results.Json(new { message });
+        });
+
+        api.MapGet("/users/{id:long}/mail/messages/{messageId:long}", (long id, long messageId, HttpContext http, MailStore store, Calendaring.Bookings bookings) =>
         {
             if (store.GetMessage(id, messageId) is not { } info || store.GetRaw(id, messageId) is not { } raw)
                 return Fail("No such message.", 404);
@@ -425,6 +438,8 @@ public static partial class AdminApi
                           store.GetFolder(id, info.FolderId)?.Type is not (FolderType.Sent or FolderType.Drafts or FolderType.Outbox)
                     ? asker.Address : null,
                 text = mime.TextBody, html = ShowPictures(mime),
+                // A notice from this mailbox's booking page, which can send the invitation again.
+                booking = mime.Headers["X-RJLP-Booking"] is { } code && bookings.Booked(code)?.Request.UserId == id ? code : null,
                 meeting = MeetingCalendar.Read(mime) is { } invite
                     ? new
                     {

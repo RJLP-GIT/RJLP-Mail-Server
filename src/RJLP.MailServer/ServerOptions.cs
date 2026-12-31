@@ -301,7 +301,7 @@ public sealed class UpdateOptions
     public bool Check { get; set; } = true;
     /// <summary>The GitHub repository releases come from, as owner/name.</summary>
     public string Repository { get; set; } = "RJLP-GIT/RJLP-Mail-Server";
-    /// <summary>A GitHub access token, needed while the repository is private. It only needs to read contents.</summary>
+    /// <summary>A GitHub access token, needed only when the repository is private. It only needs to read contents.</summary>
     public string Token { get; set; } = "";
 }
 

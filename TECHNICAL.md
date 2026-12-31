@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 1.1.3.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 1.1.4.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 
@@ -1020,7 +1020,7 @@ web interface rewrites the file without comments and keeps the old one as `.bak`
 | `Security.MaxAuthFailures` / `LockoutMinutes` | 10 / 15 | Per source address |
 | `Security.SignInAlerts` | `web` | `web`, `all` or `off` |
 | `Security.AdminNetworks` / `AdminCountries` / `WebmailNetworks` / `WebmailCountries` | none | Where the web pages may be used from |
-| `Updates.Check` / `Repository` / `Token` | true / `RJLP-GIT/RJLP-Mail-Server` / empty | Look for new releases; the token is needed for a private repository |
+| `Updates.Check` / `Repository` / `Token` | true / `RJLP-GIT/RJLP-Mail-Server` / empty | Look for new releases; a token is needed only if `Repository` points to a private one |
 | `Filtering.Blocklists` / `Greylisting` / `JunkDigest` | none / false / false | See [above](#blocklists-greylisting-and-the-junk-digest) |
 | `Outbound.Disclaimer` | empty | Added to outgoing mail |
 | `Addresses.PlusAddressing` / `CatchAll` | true / none | Extra addresses |

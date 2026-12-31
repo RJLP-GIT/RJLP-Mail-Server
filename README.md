@@ -3,7 +3,7 @@
 Your own mail, calendar and contacts server. Phones connect with **Exchange ActiveSync**, Outlook and other
 programs connect too, and everything is also available in a web browser. It runs on Windows and Linux.
 
-**Version 1.1.3.** This guide is for the people who use the server and those who look after it. Installation,
+**Version 1.1.4.** This guide is for the people who use the server and those who look after it. Installation,
 configuration and everything technical is in the [technical reference](TECHNICAL.md).
 
 ## Contents
@@ -163,6 +163,9 @@ under **More**.
   your phone like your own calendars, is read again every few hours, and any changes you make to it are lost.
 - **Share a calendar by link:** *Calendar links → Make a link* gives a read-only address. Anyone who has it can
   read the calendar, so choose *Show only when I am busy* if that is all they need. *Stop sharing* ends it.
+- **Booking notices:** each new booking arrives in your Inbox with **Send calendar invite**, which emails the person
+  the invitation again and puts the appointment back on your calendar if it is gone. The page shows your logo and
+  company name when an administrator has set them.
 - **Booking page:** *Booking page* lets people outside pick a free time. Choose your days, hours and length, tick
   *The page is open* and give them the address. They are sent an invitation and you are sent an email.
 
@@ -233,8 +236,7 @@ code from the file `admin-setup-token.txt` in the data folder
 **Upgrading:** make a backup, then either run the install script from the new release, or use
 *Server → Updates*:
 
-1. **From GitHub:** *Check now*, then download the new release. A private repository needs an access token,
-   entered under *Settings*.
+1. **From GitHub:** *Check now*, then download the new release.
 2. **From a file:** upload the release `.zip` (Windows) or `.tar.gz` (Linux) for your computer.
 3. Press install and enter your password. The server stops, upgrades and starts again. If the new version does
    not answer, the previous one is put back.

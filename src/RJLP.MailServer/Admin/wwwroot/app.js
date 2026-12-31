@@ -898,7 +898,7 @@ async function settings(category) {
       panel('Updates',
         setting('updates', 'check', 'Look for new releases twice a day', null, 'bool'),
         setting('updates', 'repository', 'GitHub repository', 'As owner/name.'),
-        setting('updates', 'token', 'GitHub access token', 'Needed while the repository is private; read access to its contents is enough. Empty keeps the stored one.', 'secret'),
+        setting('updates', 'token', 'GitHub access token', 'Leave empty. Only needed if the repository above is a private one of your own; read access to its contents is enough. Empty keeps a stored one.', 'secret'),
         check('Forget the stored token', forget)),
       panel('Date and time',
         setting('time', 'server', 'Time server', 'The clock is compared with it every hour; see Server, Date and time. Empty turns this off.')),

@@ -1,5 +1,7 @@
 using RJLP.MailServer.Mail;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using RJLP.MailServer.Admin;
 using RJLP.MailServer.Eas;
 using RJLP.MailServer.Storage;
@@ -10,7 +12,7 @@ using MailStore = RJLP.MailServer.Storage.MailStore;
 namespace RJLP.MailServer.Calendaring;
 
 /// <summary>A page where people outside pick a free time, which becomes an appointment with them invited.</summary>
-public sealed class Bookings(MailStore store, Meetings meetings)
+public sealed class Bookings(MailStore store, Meetings meetings, ServerOptions options)
 {
     private const int PerVisitor = 5, PerMailbox = 20;
     private readonly Lock _gate = new(); // two people must not both get one time
@@ -86,6 +88,7 @@ public sealed class Bookings(MailStore store, Meetings meetings)
             var end = start.AddMinutes(page.Minutes);
             var title = $"{page.Title} with {owner.DisplayName}";
             var fields = PimForms.WriteEvent(new EventForm(title, null, start, end, false, page.TimeZone, 15, "none", null), []);
+            var uid = fields.First(f => f.Name == "Calendar:UID").Value!;
             PimForms.SetAttendees(fields, [email], owner);
             // The invitation carries only the owner's words: what a stranger types is never sent on to the address given.
             meetings.Invite(owner, fields);
@@ -94,21 +97,68 @@ public sealed class Bookings(MailStore store, Meetings meetings)
             fields.Add(new WbxmlNode("Calendar:Subject", $"{page.Title}: {name}"));
             var details = $"Booked by {name} <{email}> from your booking page." + (note.Length > 0 ? "\r\n\r\n" + note : "");
             fields.Add(PimData.Body(details));
-            store.AddItem(owner.Id, store.FolderOfType(owner.Id, FolderType.Calendar).Id, PimData.Serialize(fields));
-            Tell(owner, page, start, name, details);
+            var data = PimData.Serialize(fields);
+            store.AddItem(owner.Id, store.FolderOfType(owner.Id, FolderType.Calendar).Id, data);
+            var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+            store.AddBookingRequest(Hash(code), owner.Id, uid, email, title, data);
+            Tell(owner, page, start, name, email, details, code);
             Count("from " + visitor);
             Count("for " + owner.Id);
             return null;
         }
     }
 
-    private void Tell(User owner, BookingPage page, DateTime start, string name, string details)
+    private static string Hash(string code) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code)));
+
+    /// <summary>A booking by the code in its link, with the appointment as it stands now.</summary>
+    public (BookingRequest Request, User Owner, List<WbxmlNode> Fields, bool OnCalendar)? Booked(string code)
+    {
+        if (code.Length != 48 || store.BookingRequest(Hash(code)) is not { } request ||
+            store.GetUser(request.UserId) is not { Enabled: true } owner) return null;
+        var current = MeetingCalendar.Find(store, owner.Id, request.Uid)?.Fields;
+        return (request, owner, current ?? PimData.Parse(request.Data), current is not null);
+    }
+
+    /// <summary>
+    /// Sends the person who booked their invitation, first putting the appointment back on the calendar if it is
+    /// no longer there. Returns what to tell the owner, and whether it was done.
+    /// </summary>
+    public (bool Done, string Message) SendInvite(string code)
+    {
+        lock (_gate)
+        {
+            if (Booked(code) is not var (request, owner, fields, onCalendar)) return (false, "That booking is not known.");
+            if (MeetingCalendar.FromFields(fields, "REQUEST").End < DateTime.UtcNow) return (false, "That appointment is over.");
+            if (DateTime.UtcNow.Ticks - request.Sent < TimeSpan.TicksPerMinute) return (false, "The invitation was sent a moment ago.");
+            if (!onCalendar) store.AddItem(owner.Id, store.FolderOfType(owner.Id, FolderType.Calendar).Id, request.Data);
+
+            // As when it was booked: nothing a stranger typed is sent back to the address they gave.
+            var invite = fields.Where(f => f.Name is not ("Calendar:Subject" or "AirSyncBase:Body")).ToList();
+            invite.Add(new WbxmlNode("Calendar:Subject", request.Title));
+            PimForms.SetAttendees(invite, [request.Guest], owner);
+            if (!meetings.Invite(owner, invite)) return (false, "The invitation could not be sent. The appointment is on your calendar.");
+            store.BookingSent(Hash(code));
+            return (true, $"An invitation is on its way to {request.Guest}. " +
+                          (onCalendar ? "The appointment is on your calendar." : "The appointment was put back on your calendar."));
+        }
+    }
+
+    private void Tell(User owner, BookingPage page, DateTime start, string name, string guest, string details, string code)
     {
         var local = TimeZoneInfo.ConvertTimeFromUtc(start, Zone(page));
         var mail = new MimeMessage { Subject = $"New booking: {name}, {local.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture)}" };
         mail.From.Add(new MailboxAddress("Booking page", owner.Email));
         mail.To.Add(new MailboxAddress(owner.DisplayName, owner.Email));
-        mail.Body = new TextPart("plain") { Text = details };
+        var link = $"{DeviceSetup.BaseUrl(options)}/book-invite/{code}";
+        mail.Headers.Add("X-RJLP-Booking", code);
+        var html = $"<div style=\"font-family:Segoe UI,Arial,sans-serif\"><p>{PublicPage.E(details).Replace("\r\n", "<br>")}</p>" +
+                   $"<p><a href=\"{PublicPage.E(link)}\" style=\"display:inline-block;background:#0f6cbd;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600\">" +
+                   $"Send calendar invite</a></p><p style=\"color:#666666;font-size:13px\">Emails {PublicPage.E(guest)} the invitation and makes sure the appointment is on your calendar.</p></div>";
+        mail.Body = new Multipart("alternative")
+        {
+            new TextPart("plain") { Text = $"{details}\r\n\r\nSend the calendar invite to {guest}: {link}" },
+            new TextPart("html") { Text = html }
+        };
         using var raw = new MemoryStream();
         mail.WriteCrlf(raw);
         store.AddMessage(owner.Id, store.FolderOfType(owner.Id, FolderType.Inbox).Id, raw.ToArray());

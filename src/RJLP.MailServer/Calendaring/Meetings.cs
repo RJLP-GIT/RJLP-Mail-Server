@@ -261,16 +261,17 @@ public sealed class Meetings(MailStore store, Delivery delivery)
     /// Sends invitations (or cancellations) for an event this user organizes. Used where the client leaves that
     /// to the server: ActiveSync 16 and the web pages.
     /// </summary>
-    public void Invite(User organizer, List<WbxmlNode> fields, bool cancel = false)
+    public bool Invite(User organizer, List<WbxmlNode> fields, bool cancel = false)
     {
         var invite = MeetingCalendar.FromFields(fields, cancel ? "CANCEL" : "REQUEST");
         var others = invite.Attendees.Where(a => store.FindRecipient(a.Email)?.Id != organizer.Id).ToList();
         if (others.Count == 0 || invite.Uid.Length == 0 ||
-            invite.Organizer.Length > 0 && store.FindRecipient(invite.Organizer)?.Id != organizer.Id) return;
+            invite.Organizer.Length > 0 && store.FindRecipient(invite.Organizer)?.Id != organizer.Id) return false;
         invite = invite with { Organizer = organizer.Email, OrganizerName = organizer.DisplayName };
         var raw = Compose(organizer, others.Select(a => a.Email), (cancel ? "Canceled: " : "") + invite.Subject,
             $"{invite.Subject}\r\n{(invite.AllDay ? invite.Start.ToString("D", CultureInfo.InvariantCulture) : store.LocalTime(organizer.Id, invite.Start))}\r\n{invite.Location}\r\n\r\n{invite.Description}", invite);
         try { delivery.Route(organizer.Email, others.Select(a => a.Email), raw, organizer); }
-        catch (MailRefusedException) { /* logged by Delivery; the event is saved either way */ }
+        catch (MailRefusedException) { return false; /* logged by Delivery; the event is saved either way */ }
+        return true;
     }
 }

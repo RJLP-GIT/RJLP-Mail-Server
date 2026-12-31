@@ -2,6 +2,15 @@
 
 Each release takes its notes from its own section here, so add one before tagging a new version.
 
+## 1.1.4
+- The booking page has a new look: your logo, company name and colours, a month to pick the day from, and light
+  and dark versions.
+- Booking notices have a **Send calendar invite** button, which emails the person who booked and puts the
+  appointment back on your calendar if it is gone.
+- In webmail a new appointment, from a double-click in any calendar view or the New Appointment button, opens in a
+  window in the middle of the page, and can be moved to a window of its own.
+- The update page and guides no longer say an access token is needed: the repository is public.
+
 ## 1.1.3
 - Release notes now say what changed, and the Updates page shows them.
 - New HTTP API document, `docs/api.md`.

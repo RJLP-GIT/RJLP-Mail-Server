@@ -4,7 +4,7 @@
     <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>RJLP.MailServer</RootNamespace>
     <AssemblyName>rjlp-mail-server</AssemblyName>
-    <Version>1.1.3</Version>
+    <Version>1.1.4</Version>
     <Copyright>Copyright (C) 2026 Ryan L</Copyright>
     <PackageLicenseExpression>GPL-2.0-or-later</PackageLicenseExpression>
     <ImplicitUsings>enable</ImplicitUsings>
