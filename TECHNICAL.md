@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 1.1.1.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 1.1.2.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 
@@ -1311,7 +1311,18 @@ Design notes:
 
 ## License and legal
 
-GPL version 2; see `LICENSE.txt`. Runtime dependencies (.NET, MailKit, MimeKit, BouncyCastle, QRCoder, SSH.NET) are MIT-style.
+Copyright (C) 2026 Ryan L.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later
+version. It is distributed in the hope that it will be useful, but without any warranty, without even the implied
+warranty of merchantability or fitness for a particular purpose. See `LICENSE.txt` for the details.
+
+SPDX identifier: `GPL-2.0-or-later`.
+
+The libraries shipped with it (.NET, MailKit, MimeKit, BouncyCastle, QRCoder, SSH.NET) are under MIT-style licences,
+reproduced in `THIRD-PARTY-NOTICES.txt`. That file is written by hand from the packages' own notices: update it when a
+library is added or changed.
 
 Exchange ActiveSync is a Microsoft technology. This project is independent and not endorsed by Microsoft.
 Microsoft publishes the protocol specifications but holds patents on the protocol and runs a licensing

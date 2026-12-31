@@ -59,7 +59,7 @@ try {
         Invoke-Checked 'dotnet' @('publish', $project, '-c', 'Release', '-r', $rid, '--self-contained', "-p:Version=$Version",
             '-o', (Join-Path $folder 'app'), '--nologo', '-v', 'quiet')
         New-Item -ItemType Directory -Force (Join-Path $folder 'deploy\modules') | Out-Null
-        foreach ($file in 'rjlp-mail-server.example.json', 'README.md', 'TECHNICAL.md', 'LICENSE.txt') { Copy-Item (Join-Path $root $file) $folder }
+        foreach ($file in 'rjlp-mail-server.example.json', 'README.md', 'TECHNICAL.md', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') { Copy-Item (Join-Path $root $file) $folder }
 
         if ($rid -eq 'win-x64') {
             Copy-Item (Join-Path $root 'deploy\install-windows.ps1') (Join-Path $folder 'deploy')
@@ -89,7 +89,7 @@ try {
     try { $sources = & git -c core.quotepath=off ls-files --cached --others --exclude-standard -- src/RJLP.MailServer }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0 -or -not $sources) { throw 'git is needed to list the source files for the Docker package.' }
-    foreach ($relative in @($sources) + 'Dockerfile', '.dockerignore', 'rjlp-mail-server.example.json', 'README.md', 'TECHNICAL.md', 'LICENSE.txt') {
+    foreach ($relative in @($sources) + 'Dockerfile', '.dockerignore', 'rjlp-mail-server.example.json', 'README.md', 'TECHNICAL.md', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') {
         $target = Join-Path $folder $relative
         New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
         Copy-Item -LiteralPath (Join-Path $root $relative) $target

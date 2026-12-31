@@ -23,7 +23,7 @@ jobs:
             root="staging/$name"
             dotnet publish src/RJLP.MailServer -c Release -r "$rid" --self-contained -p:Version="$version" -o "$root/app"
             mkdir -p "$root/deploy/modules"
-            cp rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt "$root/"
+            cp rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt THIRD-PARTY-NOTICES.txt "$root/"
             if [ "$rid" = win-x64 ]; then
               cp deploy/install-windows.ps1 deploy/upgrade-helper-windows.ps1 "$root/deploy/"
               cp deploy/modules/*.ps1 "$root/deploy/modules/"
@@ -39,7 +39,7 @@ jobs:
           name="rjlp-mail-server-$version-docker"
           root="staging/$name"
           mkdir -p "$root"
-          git ls-files -z -- src/RJLP.MailServer Dockerfile .dockerignore rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt |
+          git ls-files -z -- src/RJLP.MailServer Dockerfile .dockerignore rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt THIRD-PARTY-NOTICES.txt |
             xargs -0 -I{} cp --parents {} "$root/"
           cat > "$root/DOCKER.txt" <<NOTES
           RJLP-Mail Server $version for Docker

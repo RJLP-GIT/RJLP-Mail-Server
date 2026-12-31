@@ -3,7 +3,7 @@
 Your own mail, calendar and contacts server. Phones connect with **Exchange ActiveSync**, Outlook and other
 programs connect too, and everything is also available in a web browser. It runs on Windows and Linux.
 
-**Version 1.1.1.** This guide is for the people who use the server and those who look after it. Installation,
+**Version 1.1.2.** This guide is for the people who use the server and those who look after it. Installation,
 configuration and everything technical is in the [technical reference](TECHNICAL.md).
 
 ## Contents
@@ -338,5 +338,7 @@ More in [Troubleshooting](TECHNICAL.md#troubleshooting).
 
 ---
 
-Licensed under GPL version 2; see `LICENSE.txt`. Exchange ActiveSync is a Microsoft technology; this project is
+Copyright (C) 2026 Ryan L. Free software under the GNU General Public License, version 2 or (at your option) any
+later version, without any warranty; see `LICENSE.txt`. Libraries in the packages are listed in
+`THIRD-PARTY-NOTICES.txt`. Exchange ActiveSync is a Microsoft technology; this project is
 independent and not endorsed by Microsoft. See [License and legal](TECHNICAL.md#license-and-legal).
