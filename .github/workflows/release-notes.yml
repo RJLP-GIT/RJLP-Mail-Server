@@ -1,0 +1,26 @@
+# Editing the newest section of CHANGELOG.md on main also updates the notes of that version's release.
+name: Release notes
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md, .github/workflows/release-notes.yml]
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r' < CHANGELOG.md | awk '/^## / { print $2; exit }')"
+          # A version that has not been released yet is left alone.
+          gh release view "v$version" --json body --jq .body | tr -d '\r' > old.md || exit 0
+          changes="$(tr -d '\r' < CHANGELOG.md | awk -v heading="## $version" '$0 == heading { found = 1; next } /^## / { found = 0 } found')"
+          if [ -z "$changes" ]; then exit 0; fi
+          printf '## What changed\n\n%s\n\n' "$changes" > notes.md
+          awk '/^## Downloads/ { found = 1 } found' old.md >> notes.md
+          gh release edit "v$version" --notes-file notes.md
