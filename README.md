@@ -3,7 +3,7 @@
 Your own mail, calendar and contacts server. Phones connect with **Exchange ActiveSync**, Outlook and other
 programs connect too, and everything is also available in a web browser. It runs on Windows and Linux.
 
-**Version 2.0.0.** This guide is for the people who use the server and those who look after it. Installation,
+**Version 2.0.1.** This guide is for the people who use the server and those who look after it. Installation,
 configuration and everything technical is in the [technical reference](TECHNICAL.md).
 
 ## Contents

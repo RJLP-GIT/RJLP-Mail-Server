@@ -656,10 +656,13 @@ function renderWindow() {
   }, 'modal-close');
   shut.title = 'Close (Esc; the draft is kept)';
   shut.ariaLabel = 'Close';
-  const tools = h('div', { class: 'compose-tools' },
-    button('Keep in corner', () => { d.popped = false; d.docked = true; render(); }), button('Open in new window', popOut));
+  const form = composeForm(d);
+  const name = h('strong', null, d.title?.() ?? 'New message');
+  form.addEventListener('input', () => { name.textContent = d.title(); });
+  const head = h('div', { class: 'compose-head' }, name,
+    button('Keep in corner', () => { d.popped = false; d.docked = true; render(); }), button('Open in new window', popOut), shut);
   const node = h('div', { id: 'compose-window', class: 'modal-back' },
-    h('div', { class: 'modal', role: 'dialog', ariaModal: 'true', ariaLabel: 'New message' }, shut, tools, composeForm(d)));
+    h('div', { class: 'modal', role: 'dialog', ariaModal: 'true', ariaLabel: 'New message' }, head, form));
   node.dataset.serial = wanted;
   document.body.append(node);
   node.querySelector('input')?.focus();

@@ -9,6 +9,8 @@ User=rjlp-mail
 Group=rjlp-mail
 ExecStart=/etc/rjlp-mail-server/app/rjlp-mail-server --config /etc/rjlp-mail-server/config/rjlp-mail-server.json serve
 Restart=on-failure
+# Room to convert a large database after an upgrade made by hand.
+TimeoutStartSec=15min
 # Allows ports 25, 143, 443, 587 and 993 without running as root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE

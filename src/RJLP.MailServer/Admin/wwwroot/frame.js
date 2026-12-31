@@ -166,6 +166,7 @@ export function icon(name) {
 export const tool = (name, label, work, cls) => {
   const node = button(label, work, cls);
   node.prepend(icon(name));
+  node.dataset.icon = name; // the style sheet colours commands by their drawing
   return node;
 };
 

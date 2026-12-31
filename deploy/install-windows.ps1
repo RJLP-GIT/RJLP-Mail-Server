@@ -51,6 +51,13 @@ function Remove-ProgramCopy($path) {
     Remove-Item $path -Recurse -Force
 }
 
+# Whether a database file is not encrypted.
+function Test-PlainDatabase($file) {
+    $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
+    try { $start = New-Object byte[] 15; [void]$stream.Read($start, 0, 15) } finally { $stream.Dispose() }
+    [Text.Encoding]::ASCII.GetString($start) -eq 'SQLite format 3'
+}
+
 # The data folder a configuration names; relative ones are beside the file.
 function Get-DataFolder($configFile) {
     $named = 'data'
@@ -211,9 +218,19 @@ function Restore-Previous {
     }
     if ($movesData -and -not $movesConfig) { [IO.File]::WriteAllBytes($oldConfig, $oldSettings) }
     if ($existing) { Set-ServiceProgram $oldInstall $oldConfig }
+    # A database the new version encrypted cannot be read by the one before, so the copy from before goes back.
+    $restored = $false
+    if ((Test-Path "$keep\mail.db") -and (Test-Path "$oldDataDir\mail.db") -and (Test-PlainDatabase "$keep\mail.db") -and -not (Test-PlainDatabase "$oldDataDir\mail.db")) {
+        foreach ($name in 'mail.db', 'mail.db-wal', 'mail.db-shm') {
+            if (Test-Path "$oldDataDir\$name") { Rename-Item "$oldDataDir\$name" "$name.failed-$stamp" }
+            if (Test-Path "$keep\$name") { Copy-Item "$keep\$name" "$oldDataDir\$name" }
+        }
+        $restored = $true
+    }
     if ($wasRunning) { Start-Service $service }
     Write-Warning "The previous version has been put back, in $oldInstall."
-    Write-Warning "Your data was not rolled back; a copy from before is in $keep."
+    if ($restored) { Write-Warning "The mail database from before the upgrade was put back. The encrypted one is kept as $oldDataDir\mail.db.failed-$stamp." }
+    else { Write-Warning "Your data was not rolled back; a copy from before is in $keep." }
 }
 
 # ---- install ----
@@ -252,6 +269,10 @@ try {
     if (-not (Test-Inside $InstallDir $env:ProgramFiles)) { Protect-Folder $InstallDir '*S-1-5-32-545:(OI)(CI)RX', "NT SERVICE\${service}:(OI)(CI)RX" }
     sc.exe failure $service reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
 
+    # A database from 1.x is encrypted here, where there is no time limit and errors can be seen.
+    & "$InstallDir\rjlp-mail-server.exe" --config $config prepare
+    if ($LASTEXITCODE -ne 0) { throw 'The mail database could not be prepared for the new version.' }
+
     if ($wasRunning) {
         # It was in use, so start the new version and make sure it answers.
         Start-Service $service
@@ -259,6 +280,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'The new version did not start answering.' }
     }
 } catch {
+    $startupLog = Join-Path $DataDir 'logs\startup-error.log'
+    if ((Test-Path $startupLog) -and (Get-Item $startupLog).LastWriteTime -gt (Get-Date).AddMinutes(-10)) {
+        Write-Warning "What the new version reported: $((Get-Content $startupLog -Tail 15) -join [Environment]::NewLine)"
+    }
     if ($upgrade) { Restore-Previous }
     elseif ($movesData -and -not $movesConfig) { [IO.File]::WriteAllBytes($oldConfig, $oldSettings) }
     throw

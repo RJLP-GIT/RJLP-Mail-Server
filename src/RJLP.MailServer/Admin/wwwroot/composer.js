@@ -197,8 +197,8 @@ export function composer(context, d) {
     h('div', { class: 'compose-options' }, field('Importance', importance), h('label', { class: 'check' }, receipt, 'Ask for a read receipt')),
     h('div', { class: 'picks' }, signature, template), rich.node,
     field('Attach files', picker, 'You can also drop files anywhere on this message.'), attachedList,
-    h('div', { class: 'actions' }, h('button', { class: 'primary', title: 'Send (Ctrl+Enter)' }, 'Send'), scheduling,
-      button('Save draft', () => save(true)), button('Discard', discard), status));
+    h('div', { class: 'actions' }, h('button', { class: 'primary send', title: 'Send (Ctrl+Enter)' }, 'Send'), scheduling,
+      button('Save draft', () => save(true), 'draft'), button('Discard', discard, 'danger'), status));
   const node = h('article', { class: 'composing' }, form);
   node.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }

@@ -48,6 +48,7 @@ public static class SiteDatabase
 
         // Work on a copy and swap it in only once it reads back whole.
         var made = SiteKeys.ReadOrCreate(keys, name);
+        say?.Invoke($"Encrypting the mail database ({new FileInfo(file).Length / 1048576} MB). A large one takes a while.");
         using (var db = new SqliteDb(file)) db.Script("PRAGMA wal_checkpoint(TRUNCATE)");
         var working = file + ".encrypting";
         File.Delete(working);

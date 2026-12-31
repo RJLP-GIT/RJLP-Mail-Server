@@ -2,7 +2,47 @@
 
 Each release takes its notes from its own section here, so add one before tagging a new version.
 
-## 2.0.0
+## 2.0.1
+
+Fixes for upgrading from 1.x, and more colour. Use this instead of 2.0.0.
+
+**Upgrading from 1.x encrypts your mail database.** Make a backup first. Afterwards save the recovery key (*Access →
+Sites → Recovery key*) and, once you are satisfied, delete `mail.db.before-encryption` and the installer's
+`before-upgrade` copy. Sites, encryption and backups are described under 2.0.0.
+
+### Fixed
+
+- **Upgrade from 1.x could fail with "Cannot start service".** The server encrypted the database while starting, and
+  Windows allows a service only about 30 seconds to start, so a larger database did not finish in time. The
+  installers (Windows and Linux, including upgrades from the web pages) now encrypt it in a step of their own before
+  the service starts, with no time limit, showing its size and any error.
+- **A rolled-back upgrade could leave a database the old version cannot read.** If the installer puts the previous
+  version back after the database was encrypted, it now also puts the unencrypted database back. The encrypted one is
+  kept as `mail.db.failed-<date>`; delete it once you are satisfied.
+- **Startup failures of the service left no trace.** They are now written to `logs/startup-error.log` in the data
+  folder, and the Windows installer shows what was reported when an upgrade fails.
+- On Linux the service may now take up to 15 minutes to start, for upgrades made by copying files by hand.
+
+### Changed: colour and the new message window
+
+- The **New** button (New Email, New Appointment, New mailbox and the like) is now a filled button in the theme's
+  colour, in webmail and in the administration pages.
+- Command icons have their own colours: delete and block in red, refresh and mark read in green, flag and junk in
+  orange, forward and print in teal, contacts and calendar in purple. They follow light and dark mode.
+- The new message window has a header in the theme's colour with the subject as its title and *Keep in corner*,
+  *Open in new window* and close on the right.
+- *Ask for a read receipt* is a pill that lights up when ticked, and check boxes use the theme's colour.
+- *Send* has an arrow, *Save draft* is outlined in blue and *Discard* in red.
+
+### Added
+
+- Command `prepare`: encrypts a database from 1.x while the server is stopped. The installers run it for you.
+
+### If a 2.0.0 upgrade failed for you
+
+Nothing needs cleaning up first. Run the 2.0.1 installer. A `mail.db.encrypting` file left in the data folder is
+replaced during the upgrade.
+
 
 Several mail domains on one server, each kept completely apart, with encrypted databases.
 

@@ -34,6 +34,7 @@ public static class Cli
           admin delete <name>
           admin totp-reset <name>               turn off two-factor sign-in (lost authenticator)
           user export <email> <file.zip>        export mail, contacts, calendars, tasks and notes
+          prepare                               encrypt a database from an earlier version (the installers do this)
           sites list                            the further sites
           sites keys                            show the recovery key of every database
           sites set-key <main|id> <key>         put a recovery key back (stop the server first)
@@ -103,7 +104,24 @@ public static class Cli
 
             if (rest.Count == 0 || rest is ["serve"])
             {
-                await ServeAsync(config, options);
+                try { await ServeAsync(config, options); }
+                catch (Exception ex)
+                {
+                    // A service has no window to show this in.
+                    NoteStartupError(options, ex);
+                    throw;
+                }
+                return 0;
+            }
+
+            // Run by the installers before the service starts: a service is given only seconds to start, and
+            // encrypting a large database takes longer.
+            if (rest is ["prepare"])
+            {
+                using var held = Backup.Restore.LockData(options);
+                var database = ServerHost.DatabaseFile(options);
+                if (File.Exists(database) && new FileInfo(database).Length > 0 && SqliteDb.IsPlain(database))
+                    Sites.SiteDatabase.Protect(options, convert: true, Console.WriteLine);
                 return 0;
             }
 
@@ -315,6 +333,17 @@ public static class Cli
             if (!restart) return;
             options = Admin.ConfigFile.Load(config);
         }
+    }
+
+    private static void NoteStartupError(ServerOptions options, Exception error)
+    {
+        try
+        {
+            var folder = Path.Combine(options.DataDirectory, "logs");
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "startup-error.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {error}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the error itself still surfaces
     }
 
     private static string ReadPassword(bool fromStdin)

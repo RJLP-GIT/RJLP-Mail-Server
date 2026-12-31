@@ -225,9 +225,23 @@ restore_previous() {
     if [ -n "$old_unit" ]; then printf '%s\n' "$old_unit" > "$unit"; systemctl daemon-reload; fi
     ln -sfn "$old_app/rjlp-mail-server" /usr/local/bin/rjlp-mail-server
     [ "$old_data" = "$base/data" ] || [ ! -L "$base/data" ] || ln -sfn "$old_data" "$base/data"
+    # A database the new version encrypted cannot be read by the one before, so the copy from before goes back.
+    restored=0
+    plain() { [ "$(head -c 15 "$1" 2>/dev/null)" = "SQLite format 3" ]; }
+    if [ -f "$keep/mail.db" ] && [ -f "$old_data/mail.db" ] && plain "$keep/mail.db" && ! plain "$old_data/mail.db"; then
+      for name in mail.db mail.db-wal mail.db-shm; do
+        if [ -f "$old_data/$name" ]; then mv "$old_data/$name" "$old_data/$name.failed-$stamp"; fi
+        if [ -f "$keep/$name" ]; then cp -p "$keep/$name" "$old_data/$name"; chown rjlp-mail:rjlp-mail "$old_data/$name"; fi
+      done
+      restored=1
+    fi
     [ "$was_running" = 0 ] || systemctl start rjlp-mail-server
     echo "The previous version has been put back, in $old_app." >&2
-    echo "Your data was not rolled back; a copy from before is in $keep." >&2
+    if [ "$restored" = 1 ]; then
+      echo "The mail database from before the upgrade was put back. The encrypted one is kept as $old_data/mail.db.failed-$stamp." >&2
+    else
+      echo "Your data was not rolled back; a copy from before is in $keep." >&2
+    fi
   fi
   [ -z "$old_settings" ] || rm -f "$old_settings"
   exit "$code"
@@ -309,6 +323,11 @@ sed -e "s#^ExecStart=.*#ExecStart=$app/rjlp-mail-server --config $config serve#"
     "${state[@]}" "$repo/deploy/rjlp-mail-server.service" > "$unit"
 chmod 0644 "$unit"
 systemctl daemon-reload
+
+# A database from 1.x is encrypted here, as the service's account, where errors can be seen.
+if command -v runuser >/dev/null; then
+  runuser -u rjlp-mail -- "$app/rjlp-mail-server" --config "$config" prepare
+fi
 
 if [ "$was_running" = 1 ]; then
   # It was in use, so start the new version and make sure it answers.

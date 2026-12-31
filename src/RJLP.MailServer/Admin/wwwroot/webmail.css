@@ -339,3 +339,32 @@ html[data-look] .outlook main > .full, html[data-look] .outlook.admin main > .wi
 .outlook.admin .folders button { display:flex; align-items:center; gap:.55rem; }
 .outlook.admin .permissions > div { margin-bottom:.45rem; }
 .outlook.admin .permissions > div > p { margin:.1rem 0 0 1.6rem; font-size:12px; }
+
+/* Colour for the commands people reach for, each kind its own; light first, then for dark. */
+.outlook { --c-go:#107c41; --c-warn:#c42b1c; --c-mark:#d9730d; --c-share:#038387; --c-people:#8250c4; }
+html[data-theme=dark] body.outlook { --c-go:#5fd08f; --c-warn:#ff8a7a; --c-mark:#ffb454; --c-share:#4fd1c5; --c-people:#c3a2f5; }
+.outlook :is(#ribbon, .menu) [data-icon=refresh] svg, .outlook :is(#ribbon, .menu) [data-icon=check] svg { color:var(--c-go); }
+.outlook :is(#ribbon, .menu) [data-icon=trash] svg, .outlook :is(#ribbon, .menu) [data-icon=close] svg { color:var(--c-warn); }
+.outlook :is(#ribbon, .menu) [data-icon=flag] svg, .outlook :is(#ribbon, .menu) [data-icon=folder] svg { color:var(--c-mark); }
+.outlook :is(#ribbon, .menu) [data-icon=forward] svg, .outlook :is(#ribbon, .menu) [data-icon=print] svg { color:var(--c-share); }
+.outlook :is(#ribbon, .menu) [data-icon=contacts] svg, .outlook :is(#ribbon, .menu) [data-icon=calendar] svg { color:var(--c-people); }
+/* The main "New" command is a filled button. */
+html body.outlook #ribbon button.primary, html[data-look] body.outlook #ribbon button.primary { background:var(--fill); border-color:var(--fill); color:var(--fill-text, #fff); border-radius:8px; font-weight:600; box-shadow:0 2px 8px color-mix(in srgb, var(--fill) 45%, transparent); }
+html[data-look] body.outlook #ribbon button.primary:hover, html body.outlook #ribbon button.primary:hover { background:var(--fill-hover); }
+html[data-look] body.outlook #ribbon button.primary svg, html body.outlook #ribbon button.primary svg { color:var(--fill-text, #fff); }
+.outlook input[type=checkbox], .outlook input[type=radio] { accent-color:var(--fill); width:1.05rem; height:1.05rem; cursor:pointer; }
+
+/* The new message window: a header in the theme's colour. */
+.outlook #compose-window .compose-head { display:flex; align-items:center; gap:.3rem; margin:-1.25rem -1.5rem 1rem; padding:.55rem .7rem .55rem 1.5rem; background:var(--fill); color:var(--fill-text, #fff); border-radius:10px 10px 0 0; }
+.outlook #compose-window .compose-head strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:1.05rem; }
+.outlook #compose-window .compose-head button { background:transparent; border:1px solid color-mix(in srgb, currentColor 40%, transparent); color:inherit; border-radius:6px; }
+.outlook #compose-window .compose-head button:hover { background:color-mix(in srgb, currentColor 18%, transparent); }
+.outlook #compose-window .compose-head .modal-close { position:static; border-color:transparent; }
+.outlook #compose-window .compose-head .modal-close:hover { background:#c42b1c; color:#fff; }
+.outlook #compose-window .compose-head button:focus-visible { outline-color:currentColor; }
+.outlook .compose-options label.check { padding:.25rem .7rem; border:1px solid var(--field-line); border-radius:999px; cursor:pointer; }
+.outlook .compose-options label.check:has(:checked) { border-color:var(--fill); background:color-mix(in srgb, var(--fill) 16%, transparent); }
+.outlook .compose-form > .actions > .send { padding-inline:1.6rem; }
+.outlook .compose-form > .actions > .send::before { content:"\27A4"; margin-right:.45rem; }
+.outlook .compose-form > .actions > .draft { color:var(--accent); border-color:var(--accent); }
+.outlook .compose-form > .actions > .danger { color:var(--c-warn); border-color:var(--c-warn); }
