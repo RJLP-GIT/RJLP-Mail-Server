@@ -71,10 +71,10 @@ public sealed class ServerOptions
 public sealed class MapiOptions
 {
     /// <summary>
-    /// Answer MAPI over HTTP and tell Outlook about it in Autodiscover. Off unless switched on: it is new, and
-    /// Outlook set up for IMAP today would be offered this instead.
+    /// Answer MAPI over HTTP and tell Outlook about it in Autodiscover. An Outlook being set up is then offered an
+    /// Exchange account in place of IMAP.
     /// </summary>
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
 
     /// <summary>
     /// Offer Outlook an offline address book to download. Off unless switched on, so that an Outlook that
@@ -263,8 +263,8 @@ public sealed class TlsOptions
 /// <summary>ActiveSync protocol choices.</summary>
 public sealed class EasOptions
 {
-    /// <summary>Also offer protocol 16.0 and 16.1. Off until you have tested your devices with it.</summary>
-    public bool Version16 { get; set; }
+    /// <summary>Also offer protocol 16.0 and 16.1.</summary>
+    public bool Version16 { get; set; } = true;
 }
 
 /// <summary>IMAP listeners. A port of 0 disables one.</summary>

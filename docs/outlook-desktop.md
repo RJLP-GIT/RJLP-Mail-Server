@@ -2,9 +2,9 @@
 
 ## Setting it up
 
-MAPI over HTTP is in the server, **off by default**. In classic Outlook, set the account up as **Exchange 2013 or
-earlier**. In the administration page, under *Settings → Network and ports*, switch on **Offer MAPI over HTTP to
-Outlook** (or set `"Mapi": { "Enabled": true }` in `rjlp-mail-server.json`), restart, and add the account in Outlook.
+MAPI over HTTP is in the server, **on by default**. In classic Outlook, set the account up as **Exchange 2013 or
+earlier**. To switch it off, untick **Offer MAPI over HTTP to Outlook** under *Settings → Network and ports* in the
+administration page (or set `"Mapi": { "Enabled": false }` in `rjlp-mail-server.json`) and restart.
 While it is on, any Outlook that asks Autodiscover for settings is offered Exchange instead of IMAP. Accounts
 already set up are not changed.
 

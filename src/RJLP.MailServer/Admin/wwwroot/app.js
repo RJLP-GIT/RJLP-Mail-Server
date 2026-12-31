@@ -659,7 +659,7 @@ function outlookTrace(user) {
   const base = `/users/${user.id}/outlooktrace`;
   const fill = () => api('GET', base).then(({ mapi, state }) => holder.replaceChildren(h('h2', null, 'Outlook trace'),
     h('p', { class: 'muted' }, 'Records what Outlook sends and receives for this mailbox, for an hour or until stopped. Passwords and cookies are left out; the file can contain mail.'),
-    !mapi && h('p', { class: 'warning-text' }, 'Exchange (MAPI) access is switched off under Settings, so Outlook is set up over IMAP. Only its setup requests would be recorded.'),
+    mapi ? '' : h('p', { class: 'warning-text' }, 'Exchange (MAPI) access is switched off under Settings, so Outlook is set up over IMAP. Only its setup requests would be recorded.'),
     h('p', null, state.recording ? `Recording until ${when(state.until)}. ${state.requests} request(s) so far.`
       : state.size ? `A recording of ${size(state.size)} is ready.` : 'Nothing recorded.'),
     h('div', { class: 'actions' },

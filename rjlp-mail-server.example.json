@@ -46,7 +46,7 @@
     "CertificateFile": ""                  // only for a private certificate authority
   },
   "Eas": {
-    "Version16": false                     // also offer ActiveSync 16.0/16.1; test with your phones first
+    "Version16": true                      // also offer ActiveSync 16.0/16.1
   },
   "Tls": {
     // PFX file (with Password), or PEM certificate chain plus KeyFile.

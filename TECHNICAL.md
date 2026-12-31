@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 1.1.0.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 1.1.1.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 
@@ -40,7 +40,7 @@ for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything els
 | Moving in | Copies mail and folders from another server over IMAP |
 | Calendars | Follow calendars by web address, share one by link, a booking page for people outside |
 | Updates | Notice of new releases; upgrade from administration using GitHub or a package file |
-| Outlook on Windows | IMAP, or an Exchange account over MAPI over HTTP (off by default) |
+| Outlook on Windows | IMAP, or an Exchange account over MAPI over HTTP |
 | SMTP | Inbound on port 25, authenticated submission on 587 with STARTTLS |
 | Single sign-on and API | OpenID Connect for webmail and administration; access tokens for scripts |
 | Rules from mail programs | ManageSieve (off by default) |
@@ -58,7 +58,6 @@ for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything els
 - No POP3. IMAP carries mail only: no contacts, calendars, tasks or notes (use CalDAV and CardDAV).
 - IMAP, SMTP, ActiveSync, CalDAV and CardDAV accept a password alone. Two-factor sign-in protects the web
   pages only; use [app passwords](#app-passwords-and-access) for the rest.
-- ActiveSync 16.x is off until you switch it on.
 - CalDAV does not send invitations for you (the program does that by mail), and calendars cannot be created
   or deleted over CalDAV; use the web pages or a phone.
 - S/MIME: the server hands out public certificates that owners upload; it does not sign or encrypt mail itself.
@@ -497,7 +496,7 @@ account on a server of your own.
 ### As an Exchange account (MAPI over HTTP)
 
 Mail, calendar, contacts, tasks, notes, the address book, free/busy and out-of-office. It is
-off by default. Switch on *Settings → Network and ports → Offer MAPI over HTTP to Outlook* (`Mapi.Enabled`) and restart. While it is
+on by default; *Settings → Network and ports → Offer MAPI over HTTP to Outlook* (`Mapi.Enabled`) switches it, after a restart. While it is
 on, any Outlook that asks Autodiscover for settings is offered Exchange instead of IMAP. **Note: connect by selecting Exchange 2013 or earlier** when adding the account in Outlook.
 What it covers and its limits are in [docs/outlook-desktop.md](docs/outlook-desktop.md).
 
@@ -591,7 +590,7 @@ offered over CalDAV. What a program stores is returned exactly until someone cha
   lists and automated mail get none. Mail judged to be junk gets none either.
 - **Availability and S/MIME:** when composing, phones can ask for other people's free/busy times (without
   details) and public certificates.
-- **ActiveSync 16.x:** *Settings → Sign-in services → Offer ActiveSync 16* (`Eas.Version16`), then restart. After switching it off again, remove and add the account on each phone.
+- **ActiveSync 16.x:** on by default. *Settings → Sign-in services → Offer ActiveSync 16* (`Eas.Version16`) switches it, after a restart. After switching it off again, remove and add the account on each phone.
 
 ## App passwords and access
 
@@ -1009,12 +1008,12 @@ web interface rewrites the file without comments and keeps the old one as `.bak`
 | `Filtering.RecoverableDays` / `QuotaWarningPercent` | 14 / 90 | 0 = off |
 | `Ldap.Enabled` / `Server` / `Port` / `Tls` | false / empty / 636 / true | Directory for sign-ins |
 | `Ldap.BindName` / `CertificateFile` | `{email}` / empty | |
-| `Mapi.Enabled` | false | MAPI over HTTP for Outlook |
+| `Mapi.Enabled` | true | MAPI over HTTP for Outlook |
 | `Webmail.AllowAppSignIn` / `AllowPush` | true / true | Installed web app sign-in; notifications while webmail is closed |
 | `Links.Enabled` / `OverMb` / `Days` / `MaxMb` / `TotalMb` | true / 15 / 14 / 500 / 2048 | Large files sent as links |
 | `Antivirus.Enabled` / `Host` / `Port` / `AcceptUnscanned` | false / `127.0.0.1` / 3310 / false | ClamAV |
 | `Security.SendLimitPerHour` / `SendLimitPerDay` | 200 / 1000 | Recipients per mailbox; 0 = no limit |
-| `Eas.Version16` | false | Also offer ActiveSync 16.0 and 16.1 |
+| `Eas.Version16` | true | Also offer ActiveSync 16.0 and 16.1 |
 | `Security.RequireProvisioning` | true | Needed for remote wipe |
 | `Security.RequireDevicePassword` | false | Ask phones to enforce a screen lock |
 | `Security.MaxAuthFailures` / `LockoutMinutes` | 10 / 15 | Per source address |
