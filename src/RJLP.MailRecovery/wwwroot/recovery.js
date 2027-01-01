@@ -66,7 +66,7 @@ function pathBox(input) {
       ...found.folders.map(path => el('div', {}, el('button', { className: 'link', type: 'button', onclick: () => busy(null, () => show(path)) },
         '📁 ' + (path.split(/[\\/]/).filter(Boolean).pop() || path)))),
       ...found.files.map(file => el('div', {}, el('button', {
-        className: 'link', type: 'button', onclick: () => { input.value = file.path; list.hidden = true; }
+        className: 'link', type: 'button', onclick: () => { input.value = file.path; list.hidden = true; input.dispatchEvent(new Event('change')); }
       }, `${file.path.split(/[\\/]/).pop()}  (${size(file.size)}, ${when(file.changed)})`))));
     list.hidden = false;
   };
@@ -82,23 +82,77 @@ function openPage() {
   const key = el('input', { type: 'password', autocomplete: 'off', spellcheck: false });
   const keyFile = el('input', { type: 'text', spellcheck: false });
   const open = el('button', { className: 'primary', type: 'submit' }, 'Open');
+  const unlock = el('div', { className: 'unlock' });
+
+  // A key is given in one of two ways, and only the chosen one is shown and sent.
+  let byFile = false;
+  const typed = el('div', {}, field('Recovery key', key, '64 characters, 0-9 and A-F. The server shows it with: rjlp-mail-server sites keys'));
+  const chosenFile = el('div', { hidden: true },
+    el('label', {}, 'Key file', el('small', {}, 'keys\\main.key, or keys\\<site>.key, beside the server\'s settings. One made on Windows works only on that computer.')),
+    pathBox(keyFile));
+  const way = (label, isFile, checked) => el('label', { className: 'choice' },
+    el('input', { type: 'radio', name: 'way', checked, onchange: () => { byFile = isFile; typed.hidden = isFile; chosenFile.hidden = !isFile; } }), ' ' + label);
+  const keyPart = () => [way('I have the recovery key', false, !byFile), way('I have the key file', true, byFile), typed, chosenFile];
+
+  // What the chosen file needs: 'password', 'key', 'nothing', or 'both' for an old backup that lacks its key.
+  let needs = null, looked = null;
+  function show(what) {
+    needs = what;
+    const title = text => el('h3', {}, text);
+    unlock.replaceChildren(...(
+      what === 'password' ? [title('Enter the backup password. Nothing else is needed.'), field('Backup password', password, 'The password set for backups, or given when this one was downloaded.')]
+        : what === 'key' ? [title('This file is encrypted. You need ONE of these, not both.'), ...keyPart()]
+          : what === 'nothing' ? [title('No password or key is needed. Press Open.')]
+            : what === 'both' ? [title('This backup does not carry its key: it needs its password, and ONE of the two keys.'), field('Backup password', password), ...keyPart()]
+              : [el('p', { className: 'hint' }, 'You never need all three. Choose the file, and you will be asked only for what it takes:'),
+                el('ul', { className: 'hint' },
+                  el('li', {}, 'A protected backup (.zip.enc): its backup password.'),
+                  el('li', {}, 'A database (mail.db) or an unprotected backup (.zip): the recovery key or the key file.'))]
+    ).flat());
+    open.disabled = what === null;
+  }
+
+  async function look() {
+    const name = file.value.trim();
+    if (name === looked) return;
+    looked = name;
+    say('');
+    if (!name) return show(null);
+    try { show((await api('/inspect', { file: name })).needs); }
+    catch (error) { looked = null; show(null); say(error.message); }
+  }
+  file.addEventListener('change', look);
+  file.addEventListener('input', () => { if (file.value.trim() !== looked) { looked = null; show(null); open.disabled = false; } });
+
   const form = el('form', { className: 'card' },
     el('h2', {}, 'Open a database or a backup'),
     el('p', { className: 'hint' }, 'A private copy is read. The file you choose is not changed.'),
     el('label', {}, 'Database or backup', el('small', {}, 'mail.db, or a backup file (.zip or .zip.enc). A differential backup needs its full backup in the same folder.')),
     pathBox(file),
-    field('Backup password', password, 'Only for a backup that was protected with one.'),
-    field('Recovery key', key, 'The key of the database. Not needed if the database is not encrypted, or the protected backup carries its key.'),
-    el('label', {}, 'Or a key file', el('small', {}, 'keys\\main.key or keys\\<site>.key. A key file made on Windows works only on that computer.')),
-    pathBox(keyFile),
+    unlock,
     el('p', {}, open));
   form.addEventListener('submit', event => {
     event.preventDefault();
     busy(open, async () => {
-      const result = await api('/open', { file: file.value, password: password.value, key: key.value, keyFile: keyFile.value });
-      await browsePage(result.open);
+      // A path typed in and sent straight off has not been looked at yet: ask for what it needs first.
+      if (looked !== file.value.trim()) {
+        await look();
+        if (needs !== 'nothing') return;
+      }
+      const usesPassword = needs === 'password' || needs === 'both', usesKey = needs === 'key' || needs === 'both';
+      try {
+        const result = await api('/open', {
+          file: file.value, password: usesPassword ? password.value : '',
+          key: usesKey && !byFile ? key.value : '', keyFile: usesKey && byFile ? keyFile.value : ''
+        });
+        await browsePage(result.open);
+      } catch (error) {
+        if (needs === 'password' && error.message.startsWith('This database is encrypted')) show('both');
+        throw error;
+      }
     });
   });
+  show(null);
   main.replaceChildren(form);
 }
 

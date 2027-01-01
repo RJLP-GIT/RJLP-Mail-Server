@@ -16,7 +16,9 @@ public enum Protocol
     /// <summary>Sending through the submission port.</summary>
     Smtp = 8,
     /// <summary>CalDAV and CardDAV.</summary>
-    Dav = 16
+    Dav = 16,
+    /// <summary>POP3 mail programs.</summary>
+    Pop3 = 32
 }
 
 /// <summary>A separate password for one program or device.</summary>

@@ -62,7 +62,7 @@ public static partial class AdminApi
                 a[0].Trim().Equals(result.Email, StringComparison.OrdinalIgnoreCase)).Select(a => a[1].Trim().ToLowerInvariant()).FirstOrDefault();
             if (name is null || !store.Admins().Contains(name, StringComparer.OrdinalIgnoreCase))
                 return OidcService.Failed(http, $"{result.Email} is not an administrator here.", admin: true);
-            SignIn(http, sessions, name);
+            SignIn(http, sessions, name, StaySignedIn.Length(result.Stay));
             return Results.Redirect("/");
         });
     }

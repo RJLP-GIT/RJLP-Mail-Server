@@ -8,11 +8,17 @@ installation and no running server.
 
 - The mail database (`data\mail.db`, or `data\sites\<id>\mail.db` for a further site), **or** a backup file.
   A differential backup needs its full backup in the same folder.
-- One of these, if what you open is encrypted:
-  - the **backup password** (a protected backup carries the database key, so this is all it needs);
-  - the **recovery key** of the database (`rjlp-mail-server sites keys` shows it; keep a copy somewhere safe);
-  - the **key file** `keys\main.key` or `keys\<id>.key`, beside the server's settings. A key file made on Windows
-    only works on the computer that made it, so on another computer use the recovery key.
+- **One** thing to unlock it. You never need all three; which one depends on what you open, and the program asks
+  only for that:
+
+  | You open | You need |
+  |---|---|
+  | A protected backup (`.zip.enc`) | Its **backup password**. Nothing else: it carries the database key |
+  | A database (`mail.db`) or an unprotected backup (`.zip`) | **Either** the **recovery key** **or** the **key file** |
+
+  The recovery key is shown by `rjlp-mail-server sites keys`; keep a copy somewhere safe. The key file is
+  `keys\main.key` or `keys\<id>.key`, beside the server's settings. A key file made on Windows only works on the
+  computer that made it, so on another computer use the recovery key.
 
 Without the key or the password of a protected backup, nothing can be read. There is no way round that.
 

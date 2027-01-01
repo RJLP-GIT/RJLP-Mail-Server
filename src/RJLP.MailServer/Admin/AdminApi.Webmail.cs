@@ -9,9 +9,9 @@ using QRCoder;
 namespace RJLP.MailServer.Admin;
 
 /// <summary>Webmail sign-in; Code is from the authenticator app, or a recovery code.</summary>
-public sealed record WebmailLogin(string? Email, string? Password, string? Code, bool App = false);
+public sealed record WebmailLogin(string? Email, string? Password, string? Code, bool App = false, int? Stay = null);
 /// <summary>The code that confirms a new authenticator.</summary>
-public sealed record WebmailSetup(string? Token, string? Code, bool App = false);
+public sealed record WebmailSetup(string? Token, string? Code, bool App = false, int? Stay = null);
 
 /// <summary>An authenticator shown to a mailbox owner but not yet confirmed.</summary>
 public sealed class PendingSetup
@@ -29,8 +29,14 @@ public sealed class PendingSetup
 }
 
 /// <summary>Signed-in mailbox owners, kept apart from administrator sessions.</summary>
-public sealed class WebmailSessions : AdminSessions
+public sealed class WebmailSessions(MailStore? store = null, ServerOptions? options = null) : AdminSessions(store, options)
 {
+    /// <inheritdoc/>
+    protected override int MaxStayMinutes(SecurityOptions security) => security.MaxStayWebmailMinutes;
+
+    /// <inheritdoc/>
+    protected override string Area => "mail";
+
     private readonly ConcurrentDictionary<long, (int Count, DateTime Since)> _codeFailures = new();
 
     /// <summary>Setups in progress, by their one-time token.</summary>
@@ -72,7 +78,8 @@ public static partial class AdminApi
             if (!http.Request.IsHttps && !options.Http.AllowInsecureAuth)
                 return Fail("Webmail needs HTTPS.", 403);
             var path = http.Request.Path.Value!;
-            if (path is not ("/mail/api/session" or "/mail/api/login" or "/mail/api/setup" or "/mail/api/logout" or
+            if (TooFast(http, path)) return Fail("Too many attempts. Wait a minute and try again.", 429);
+            if (path is not ("/mail/api/session" or "/mail/api/login" or "/mail/api/setup" or "/mail/api/setup/skip" or "/mail/api/logout" or
                     "/mail/api/passkey/challenge" or "/mail/api/passkey/login" or "/mail/api/oidc/start" or "/mail/api/oidc/callback"))
             {
                 var store = services.GetRequiredService<MailStore>();
@@ -114,7 +121,7 @@ public static partial class AdminApi
             // The provider vouches for who this is; whether they may use webmail is still decided here.
             if (store.FindUser(result.Email) is not { } user || !user.Allows(Protocol.Webmail))
                 return OidcService.Failed(http, $"There is no mailbox here for {result.Email}, or it may not use webmail.", admin: false);
-            WebmailSignIn(http, sessions, store, user.Id);
+            WebmailSignIn(http, sessions, store, user.Id, lasting: StaySignedIn.Length(result.Stay));
             WebmailLog(http, user.Email, "signed in with single sign-on");
             return Results.Redirect("/mail");
         });
@@ -158,6 +165,7 @@ public static partial class AdminApi
                     user = new { user.Id, user.Email, user.DisplayName, user.Directory, user.QuotaMb, bytes = store.Usage(user.Id).Bytes }
                 })
                 : Results.Json(new { user = (object?)null, organization = Brand(store), reset = options.Security.PasswordReset,
+                    maxStay = options.Security.MaxStayWebmailMinutes,
                     sso = options.Oidc.Enabled ? options.Oidc.ButtonText : null }));
 
         api.MapPost("/login", (WebmailLogin login, HttpContext http, WebmailSessions sessions, MailStore store, Authenticator auth) =>
@@ -182,7 +190,7 @@ public static partial class AdminApi
                 return Fail("That code is not right or was already used.", 401);
             }
             sessions.CodeAccepted(user.Id);
-            WebmailSignIn(http, sessions, store, user.Id, login.App && options.Webmail.AllowAppSignIn);
+            WebmailSignIn(http, sessions, store, user.Id, login.App && options.Webmail.AllowAppSignIn, StaySignedIn.Length(login.Stay));
             return Results.Json(new { ok = true });
         });
 
@@ -206,9 +214,24 @@ public static partial class AdminApi
             if (!sessions.Setups.TryRemove(token, out _)) return Fail(restart, 410);
             var codes = Totp.NewRecoveryCodes();
             store.SetWebmailTotp(user.Id, pending.Secret, step, codes.Select(Totp.HashRecoveryCode));
-            WebmailSignIn(http, sessions, store, user.Id, setup.App && options.Webmail.AllowAppSignIn);
+            WebmailSignIn(http, sessions, store, user.Id, setup.App && options.Webmail.AllowAppSignIn, StaySignedIn.Length(setup.Stay));
             WebmailLog(http, user.Email, "set up two-factor sign-in");
             return Results.Json(new { recoveryCodes = codes });
+        });
+
+        // Signs in without setting two-factor up. The chance was spent when the setup was offered, so once they
+        // are all gone the next sign-in is refused until an administrator resets it.
+        api.MapPost("/setup/skip", (WebmailSetup setup, HttpContext http, WebmailSessions sessions, MailStore store) =>
+        {
+            if (!sessions.Setups.TryRemove(setup.Token ?? "", out var pending) || pending.Expires < DateTime.UtcNow ||
+                store.GetUser(pending.UserId) is not { } user || !user.Allows(Protocol.Webmail) || user.PasswordHash != pending.PasswordHash ||
+                store.Webmail(user.Id).Secret.Length > 0)
+                return Fail("This setup has expired. Sign in again.", 410);
+            // Never as the installed app, and never for more than a day: staying signed in for weeks is for those
+            // with a second factor.
+            WebmailSignIn(http, sessions, store, user.Id, lasting: StaySignedIn.Length(Math.Min(setup.Stay ?? 30, 1440)));
+            WebmailLog(http, user.Email, "skipped two-factor setup");
+            return Results.Json(Done);
         });
 
         api.MapPost("/password", (PasswordChange change, HttpContext http, WebmailSessions sessions, MailStore store, Authenticator auth) =>
@@ -228,10 +251,11 @@ public static partial class AdminApi
             store.SetMustChangePassword(user.Id, false);
             // Changing the password ends every session; start a new one for this browser.
             var wasApp = AppSessionOf(http, store) is not null;
+            var left = sessions.Remaining(http.Request.Cookies[WebmailCookie]);
             sessions.Remove(http.Request.Cookies[WebmailCookie]);
             store.DeleteAppSession(user.Id, null);
             store.DeletePush(user.Id);
-            WebmailSignIn(http, sessions, store, user.Id, wasApp);
+            WebmailSignIn(http, sessions, store, user.Id, wasApp, left);
             WebmailLog(http, user.Email, "changed their password");
             return Results.Json(Done);
         });
@@ -261,9 +285,9 @@ public static partial class AdminApi
     private static AppSession? AppSessionOf(HttpContext http, MailStore store) =>
         http.Request.Cookies[WebmailCookie] is { Length: > 0 } token ? store.FindAppSession(TokenHash(token)) : null;
 
-    private static CookieOptions WebmailCookieOptions(bool app) => new()
+    private static CookieOptions WebmailCookieOptions(bool app, TimeSpan? lasting = null) => new()
     {
-        HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/", MaxAge = app ? AppIdle : null
+        HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/", MaxAge = app ? AppIdle : lasting
     };
 
     // Whether this is the installed app's sign-in; if so its cookie is renewed for another thirty days.
@@ -369,9 +393,11 @@ public static partial class AdminApi
         return null;
     }
 
-    private static void WebmailSignIn(HttpContext http, WebmailSessions sessions, MailStore store, long userId, bool app = false)
+    private static void WebmailSignIn(HttpContext http, WebmailSessions sessions, MailStore store, long userId, bool app = false,
+        TimeSpan? lasting = null)
     {
         var user = store.GetUser(userId)!;
+        lasting = StaySignedIn.Capped(lasting, http.RequestServices.GetRequiredService<ServerOptions>().Security.MaxStayWebmailMinutes);
         string token;
         if (app)
         {
@@ -380,10 +406,10 @@ public static partial class AdminApi
             var system = new[] { "Windows", "Macintosh", "Android", "iPhone", "Linux" }.FirstOrDefault(agent.Contains) ?? "Unknown device";
             store.AddAppSession(user.Id, TokenHash(token), Stamp(store, user), $"{system}, from {http.Connection.RemoteIpAddress}");
         }
-        else token = sessions.Create(string.Create(CultureInfo.InvariantCulture, $"{user.Id}|{Stamp(store, user)}"));
+        else token = sessions.Create(string.Create(CultureInfo.InvariantCulture, $"{user.Id}|{Stamp(store, user)}"), lasting);
         WebmailLog(http, user.Email, app ? "signed in to the installed app" : "signed in");
         http.RequestServices.GetRequiredService<SignInLog>().Record(user.Email, Remote(http), app ? "the webmail app" : "webmail", web: true);
-        http.Response.Cookies.Append(WebmailCookie, token, WebmailCookieOptions(app));
+        http.Response.Cookies.Append(WebmailCookie, token, WebmailCookieOptions(app, lasting));
     }
 
     private static void WebmailLog(HttpContext http, string email, string what, LogLevel level = LogLevel.Information) =>

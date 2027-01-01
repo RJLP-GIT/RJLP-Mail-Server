@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using MimeKit;
 using RJLP.MailServer.Backup;
@@ -30,11 +31,43 @@ public sealed class Source : IDisposable
         (Folder, _lock, _database, _key, Store, Summary) = (folder, inUse, database, key, store, summary);
     }
 
+    /// <summary>
+    /// What it takes to open a file, told before anything is asked for: "password" (a protected backup, which
+    /// carries the database key), "key" (an encrypted database, or a backup without a password: the recovery key
+    /// or a key file) or "nothing".
+    /// </summary>
+    public static string Needs(string? chosen)
+    {
+        var file = Resolve(chosen);
+        try
+        {
+            if (!IsBackup(file)) return SqliteDb.IsPlain(file) ? "nothing" : "key";
+            if (BackupCrypto.IsEncrypted(file)) return "password";
+            using var zip = ZipFile.OpenRead(file);
+            if (zip.GetEntry("keys/database.key") is not null) return "nothing";
+            if (zip.GetEntry("database/mail.db") is not { } database) throw new ArgumentException("This backup does not hold the mail database.");
+            using var start = database.Open();
+            Span<byte> header = stackalloc byte[16];
+            return start.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) == header.Length &&
+                   header.SequenceEqual("SQLite format 3\0"u8) ? "nothing" : "key";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new ArgumentException($"The file cannot be read: {e.Message}");
+        }
+    }
+
+    // The file meant by what was typed or picked; a data folder stands for the database in it.
+    private static string Resolve(string? chosen)
+    {
+        var file = (chosen ?? "").Trim().Trim('"');
+        if (Directory.Exists(file)) file = Path.Combine(file, "mail.db");
+        return File.Exists(file) ? file : throw new ArgumentException("There is no such file.");
+    }
+
     public static Source Open(OpenRequest request)
     {
-        var file = (request.File ?? "").Trim().Trim('"');
-        if (Directory.Exists(file)) file = Path.Combine(file, "mail.db");
-        if (!File.Exists(file)) throw new ArgumentException("There is no such file.");
+        var file = Resolve(request.File);
 
         var folder = Directory.CreateTempSubdirectory(Prefix).FullName;
         FileStream? inUse = null;

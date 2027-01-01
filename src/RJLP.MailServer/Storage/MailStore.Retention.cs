@@ -52,7 +52,7 @@ public sealed partial class MailStore
         _db.Transaction(() =>
         {
             var user = CreateUser(email, displayName, passwordHash);
-            SetAccess(user.Id, (Protocol)31, directory: false);
+            SetAccess(user.Id, (Protocol)63, directory: false);
             _db.Execute("UPDATE users SET shared=1 WHERE id=?", user.Id);
             foreach (var member in members.Distinct()) SaveShare(user.Id, member, null, level, level, level, sendAs, tasks: level, notes: level);
             return GetUser(user.Id)!;

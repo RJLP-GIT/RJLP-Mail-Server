@@ -10,7 +10,7 @@ namespace RJLP.MailServer.Mail;
 /// scheduled for later. They wait in the writer's Outbox, so they survive a closed browser or a restart, and
 /// moving or deleting one from there cancels it.
 /// </summary>
-public sealed class ScheduledSender(MailStore store, Delivery delivery, ILogger<ScheduledSender> log) : BackgroundService
+public sealed class ScheduledSender(MailStore store, Delivery delivery, Replication.Replicator replica, ILogger<ScheduledSender> log) : BackgroundService
 {
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -19,7 +19,9 @@ public sealed class ScheduledSender(MailStore store, Delivery delivery, ILogger<
         {
             try
             {
-                foreach (var item in store.DueScheduled(20)) Send(item);
+                // Held a little longer while mail cannot be taken; otherwise it would go back to Drafts.
+                if (replica.CanAccept)
+                    foreach (var item in store.DueScheduled(20)) Send(item);
                 await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }

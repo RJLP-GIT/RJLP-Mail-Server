@@ -33,7 +33,9 @@ public static partial class AdminApi
     {
         static string Guarded(ServerOptions o) => JsonSerializer.Serialize(new object[]
         {
-            o.Oidc, o.Ldap, o.Compliance, o.Updates, o.Admin, o.Security.AdminNetworks, o.Security.AdminCountries, o.Security.CountryFile
+            o.Oidc, o.Ldap, o.Compliance, o.Updates, o.Admin, o.Security.AdminNetworks, o.Security.TrustedProxies, o.Security.AdminCountries, o.Security.AdminBlockedCountries, o.Security.CountryFile,
+            o.Security.MailCountries, o.Security.MailBlockedCountries, o.Security.MaxMindAccountId, o.Security.MaxMindLicenseKey,
+            o.Security.MaxStayAdminMinutes, o.Security.MaxStayWebmailMinutes
         });
         return Guarded(before) != Guarded(after);
     }

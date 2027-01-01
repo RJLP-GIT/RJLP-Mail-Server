@@ -34,11 +34,14 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
     private bool _readOnly;
     private List<ImapMessage> _messages = [];
     private int _errors;
-    private readonly IPAddress _remote = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
+    private IPAddress _remote = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
+
+    // Switched on by the client: change numbers are shown, and removals are told by message number (RFC 7162).
+    private bool _condstore, _qresync;
 
     private bool LoginAllowed => _tls || options.Imap.AllowInsecureAuth;
 
-    private string Capabilities => "IMAP4rev1 LITERAL+ SASL-IR IDLE UIDPLUS MOVE NAMESPACE ID UNSELECT CHILDREN SPECIAL-USE" +
+    private string Capabilities => "IMAP4rev1 LITERAL+ SASL-IR IDLE UIDPLUS MOVE NAMESPACE ID UNSELECT CHILDREN SPECIAL-USE ENABLE CONDSTORE QRESYNC" +
                                    (_tls ? "" : " STARTTLS") + (LoginAllowed ? " AUTH=PLAIN" : " LOGINDISABLED");
 
     // ---- input and output ----
@@ -163,6 +166,8 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
 
     public async Task RunAsync(bool implicitTls, CancellationToken ct)
     {
+        if (Mail.ProxyProtocol.Expected(options.Security.TrustedProxies, _remote))
+            _remote = await Mail.ProxyProtocol.ReadAsync(_stream, ct) ?? _remote;
         if (implicitTls) await StartTlsAsync(ct);
         await WriteAsync($"* OK [CAPABILITY {Capabilities}] {options.Hostname} ready", ct);
         while (!ct.IsCancellationRequested && _errors < 20)
@@ -267,6 +272,15 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                 await Ok();
                 break;
             case "ENABLE":
+                var enabled = new List<string>();
+                foreach (var wanted in args.Select(a => a.Upper))
+                {
+                    if (wanted == "CONDSTORE") _condstore = true;
+                    else if (wanted == "QRESYNC") _qresync = _condstore = true;
+                    else continue;
+                    enabled.Add(wanted);
+                }
+                if (enabled.Count > 0) await WriteAsync("* ENABLED " + string.Join(' ', enabled), ct);
                 await Ok();
                 break;
             case "LIST" or "LSUB":
@@ -300,6 +314,7 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                     "RECENT" => 0,
                     "UIDNEXT" => store.UidNext(asked.Id),
                     "UIDVALIDITY" => (long)Validity(asked.Id),
+                    "HIGHESTMODSEQ" => store.HighestModSeq(asked.Id),
                     _ => throw new FormatException("Unknown status item.")
                 }));
                 await WriteAsync($"* STATUS {MimeTree.Quote(args[0].Text)} ({string.Join(' ', values)})", ct);
@@ -307,6 +322,15 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                 break;
             case "SELECT" or "EXAMINE":
                 _selected = null;
+                var choices = args.Count > 1 ? args[1].List ?? throw new FormatException("Bad SELECT options.") : [];
+                Token? resync = null;
+                for (var i = 0; i < choices.Count; i++)
+                {
+                    if (choices[i].Upper == "CONDSTORE") _condstore = true;
+                    else if (choices[i].Upper == "QRESYNC" && _qresync && i + 1 < choices.Count && choices[i + 1].List is { Count: >= 2 })
+                        resync = choices[++i];
+                    else throw new FormatException("Unknown SELECT option, or QRESYNC has not been enabled.");
+                }
                 if (Find(args[0]) is not { } folder) { await No("[NONEXISTENT] No such folder"); break; }
                 _selected = folder;
                 _readOnly = name == "EXAMINE" || !folder.CanWrite;
@@ -319,6 +343,9 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                 if (_messages.FindIndex(m => !m.Read) is >= 0 and var unseen) await WriteAsync($"* OK [UNSEEN {unseen + 1}] First unread", ct);
                 await WriteAsync($"* OK [UIDVALIDITY {Validity(folder.Id)}] Valid", ct);
                 await WriteAsync($"* OK [UIDNEXT {store.UidNext(folder.Id)}] Next", ct);
+                // Read before the messages are, so that nothing can fall between the two.
+                await WriteAsync($"* OK [HIGHESTMODSEQ {store.HighestModSeq(folder.Id)}] Highest", ct);
+                if (resync?.List is { } known) await ResyncAsync(known, ct);
                 await Ok($"[{(_readOnly ? "READ-ONLY" : "READ-WRITE")}] {name} completed");
                 break;
             case "APPEND":
@@ -363,13 +390,29 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                 await Ok();
                 break;
             case "FETCH":
-                foreach (var (number, message) in Matching(args[0].Text, uid)) await FetchAsync(number, message, args[1], uid, ct);
+                long? since = null;
+                var vanished = false;
+                if (args.Count > 2)
+                {
+                    var modifiers = args[2].List ?? throw new FormatException("Bad FETCH modifiers.");
+                    for (var i = 0; i < modifiers.Count; i++)
+                    {
+                        if (modifiers[i].Upper == "CHANGEDSINCE" && i + 1 < modifiers.Count) since = Number(modifiers[++i]);
+                        else if (modifiers[i].Upper == "VANISHED" && uid && _qresync) vanished = true;
+                        else throw new FormatException("Unknown FETCH modifier.");
+                    }
+                    _condstore = true;
+                }
+                if (vanished && since is not null) await VanishedAsync(args[0].Text, ct);
+                foreach (var (number, message) in Matching(args[0].Text, uid).ToList())
+                    if (since is null || message.ModSeq > since)
+                        await FetchAsync(number, message, args[1], uid, since is not null, ct);
                 await Ok();
                 break;
             case "STORE":
                 if (_readOnly) { await No("Read only"); break; }
-                await StoreAsync(args, uid, ct);
-                await Ok();
+                var changedFirst = await StoreAsync(args, uid, ct);
+                await Ok(changedFirst.Count > 0 ? $"[MODIFIED {string.Join(',', changedFirst)}] Some had changed" : "");
                 break;
             case "SEARCH":
                 if (args.Count > 1 && args[0].Upper == "CHARSET")
@@ -381,8 +424,9 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                 var tests = new List<Func<int, ImapMessage, bool>>();
                 while (position < args.Count) tests.Add(Criterion(args, ref position, 0));
                 var found = _messages.Select((m, i) => (Number: i + 1, Message: m))
-                    .Where(x => tests.All(t => t(x.Number, x.Message))).Select(x => uid ? x.Message.Uid : x.Number);
-                await WriteAsync("* SEARCH" + string.Concat(found.Select(n => " " + n)), ct);
+                    .Where(x => tests.All(t => t(x.Number, x.Message))).ToList();
+                var highest = args.Any(a => a.Upper == "MODSEQ") && found.Count > 0 ? $" (MODSEQ {found.Max(x => x.Message.ModSeq)})" : "";
+                await WriteAsync("* SEARCH" + string.Concat(found.Select(x => " " + (uid ? x.Message.Uid : x.Number))) + highest, ct);
                 await Ok();
                 break;
             case "COPY" or "MOVE":
@@ -560,7 +604,7 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
     private static string InternalDate(long ticks) =>
         new DateTime(ticks, DateTimeKind.Utc).ToString("dd-MMM-yyyy HH:mm:ss '+0000'", CultureInfo.InvariantCulture);
 
-    private async Task FetchAsync(int number, ImapMessage message, Token what, bool uid, CancellationToken ct)
+    private async Task FetchAsync(int number, ImapMessage message, Token what, bool uid, bool changes, CancellationToken ct)
     {
         var items = (what.List ?? [what]).Select(t => t.Text).SelectMany(t => t.ToUpperInvariant() switch
         {
@@ -570,6 +614,8 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
             _ => [t]
         }).ToList();
         if (uid && !items.Any(i => i.Equals("UID", StringComparison.OrdinalIgnoreCase))) items.Insert(0, "UID");
+        if (items.Any(i => i.Equals("MODSEQ", StringComparison.OrdinalIgnoreCase))) _condstore = true;
+        else if (changes || _condstore && items.Any(i => i.Equals("FLAGS", StringComparison.OrdinalIgnoreCase))) items.Add("MODSEQ");
 
         MimeTree? tree = null;
         MimeTree Tree() => tree ??= MimeTree.Parse(store.GetRaw(_selected!.OwnerId, message.Id) ?? []);
@@ -580,9 +626,10 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
         if (reads && !message.Read && !_readOnly)
         {
             store.SetRead(_selected!.OwnerId, message.Id, true);
-            message = message with { Read = true };
+            message = message with { Read = true, ModSeq = store.MessageModSeq(_selected!.OwnerId, message.Id) };
             _messages[number - 1] = message;
             if (!items.Any(i => i.Equals("FLAGS", StringComparison.OrdinalIgnoreCase))) items.Add("FLAGS");
+            if (_condstore && !items.Any(i => i.Equals("MODSEQ", StringComparison.OrdinalIgnoreCase))) items.Add("MODSEQ");
         }
 
         await WriteAsync(Encoding.UTF8.GetBytes($"* {number} FETCH ("), ct);
@@ -597,6 +644,7 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
             {
                 case "FLAGS": text += "FLAGS " + Flags(message); break;
                 case "UID": text += "UID " + message.Uid; break;
+                case "MODSEQ": text += $"MODSEQ ({message.ModSeq})"; break;
                 case "INTERNALDATE": text += $"INTERNALDATE \"{InternalDate(message.ReceivedTicks)}\""; break;
                 case "RFC822.SIZE": text += "RFC822.SIZE " + message.Size; break;
                 case "ENVELOPE": text += "ENVELOPE " + Tree().Envelope(); break;
@@ -627,8 +675,18 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
         await WriteAsync(")\r\n"u8.ToArray(), ct);
     }
 
-    private async Task StoreAsync(List<Token> args, bool uid, CancellationToken ct)
+    // Returns the messages left alone because they changed after the number the client gave.
+    private async Task<List<long>> StoreAsync(List<Token> args, bool uid, CancellationToken ct)
     {
+        long? unchanged = null;
+        if (args.Count > 2 && args[1].List is { Count: 2 } modifier)
+        {
+            if (modifier[0].Upper != "UNCHANGEDSINCE") throw new FormatException("Unknown STORE modifier.");
+            unchanged = Number(modifier[1]);
+            _condstore = true;
+            args.RemoveAt(1);
+        }
+        var left = new List<long>();
         var mode = args[1].Upper;
         var silent = mode.EndsWith(".SILENT");
         if (silent) mode = mode[..^7];
@@ -636,6 +694,11 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
         var given = ParseFlags(args[2].List ?? args.Skip(2).ToList());
         foreach (var (number, message) in Matching(args[0].Text, uid).ToList())
         {
+            if (unchanged is not null && store.MessageModSeq(_selected!.OwnerId, message.Id) > unchanged)
+            {
+                left.Add(uid ? message.Uid : number);
+                continue;
+            }
             var (read, flagged, flags) = mode switch
             {
                 "+FLAGS" => (message.Read || given.Read, message.Flagged || given.Flagged, message.Flags | given.Flags),
@@ -643,10 +706,58 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                 _ => given
             };
             store.SetImapFlags(_selected!.OwnerId, message.Id, read, flagged, flags);
-            var updated = message with { Read = read, Flagged = flagged, Flags = flags };
+            var updated = message with { Read = read, Flagged = flagged, Flags = flags, ModSeq = store.MessageModSeq(_selected!.OwnerId, message.Id) };
             _messages[number - 1] = updated;
-            if (!silent) await WriteAsync($"* {number} FETCH ({(uid ? $"UID {updated.Uid} " : "")}FLAGS {Flags(updated)})", ct);
+            var change = _condstore ? $" MODSEQ ({updated.ModSeq})" : "";
+            if (!silent) await WriteAsync($"* {number} FETCH ({(uid ? $"UID {updated.Uid} " : "")}FLAGS {Flags(updated)}{change})", ct);
+            else if (_condstore) await WriteAsync($"* {number} FETCH (UID {updated.Uid}{change})", ct);
         }
+        return left;
+    }
+
+    private static long Number(Token token) =>
+        long.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value
+            : throw new FormatException("A number was expected.");
+
+    // The messages of the set, or of every number given out so far, that are no longer in the folder.
+    private async Task VanishedAsync(string? set, CancellationToken ct)
+    {
+        var next = store.UidNext(_selected!.Id);
+        var wanted = set is null ? _ => true : ImapSyntax.Set(set, Math.Max(next - 1, 1));
+        var ranges = new List<string>();
+        long start = 0, end = 0;
+        void Flush()
+        {
+            if (start > 0) ranges.Add(start == end ? $"{start}" : $"{start}:{end}");
+            start = 0;
+        }
+        var present = 0;
+        for (long uid = 1; uid < next; uid++)
+        {
+            while (present < _messages.Count && _messages[present].Uid < uid) present++;
+            if (present < _messages.Count && _messages[present].Uid == uid || !wanted(uid)) Flush();
+            else
+            {
+                if (start == 0) start = uid;
+                end = uid;
+            }
+        }
+        Flush();
+        if (ranges.Count > 0) await WriteAsync($"* VANISHED (EARLIER) {string.Join(',', ranges)}", ct);
+    }
+
+    // What a returning client missed: the numbers it should drop, and the messages that changed or arrived.
+    private async Task ResyncAsync(List<Token> known, CancellationToken ct)
+    {
+        // Numbers from before a restore mean nothing now; the client starts again.
+        if (Number(known[0]) != Validity(_selected!.Id)) return;
+        var since = Number(known[1]);
+        var set = known.Count > 2 && known[2].List is null ? known[2].Text : null;
+        await VanishedAsync(set, ct);
+        var wanted = set is null ? _ => true : ImapSyntax.Set(set, Math.Max(store.UidNext(_selected.Id) - 1, 1));
+        for (var i = 0; i < _messages.Count; i++)
+            if (_messages[i] is var m && m.ModSeq > since && wanted(m.Uid))
+                await WriteAsync($"* {i + 1} FETCH (UID {m.Uid} FLAGS {Flags(m)} MODSEQ ({m.ModSeq}))", ct);
     }
 
     private Func<int, ImapMessage, bool> Criterion(List<Token> args, ref int position, int depth)
@@ -714,6 +825,14 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
                 };
                 break;
             case "SINCE": var since = Day(); result = (_, m) => Received(m) >= since; break;
+            case "MODSEQ":
+                // The number may be preceded by the name of a flag and its kind, which make no difference here.
+                var given = Value();
+                if (given.StartsWith('/')) { Value(); given = Value(); }
+                if (!long.TryParse(given, out var least)) throw new FormatException("Bad search.");
+                _condstore = true;
+                result = (_, m) => m.ModSeq >= least;
+                break;
             case "BEFORE": var before = Day(); result = (_, m) => Received(m) < before; break;
             case "ON": var on = Day(); result = (_, m) => Received(m) == on; break;
             case "SENTSINCE": var sentSince = Day(); result = (_, m) => Sent(m) >= sentSince; break;
@@ -766,10 +885,22 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
         if (args.Skip(1).SkipLast(1).FirstOrDefault(a => a.List is null) is { } date &&
             DateTimeOffset.TryParseExact(date.Text.Trim(), "d-MMM-yyyy HH:mm:ss zzz", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
             received = at.UtcDateTime;
+        // A program moving mail here deletes its own copy on "OK", so that waits for the standby.
+        var replica = sites.Main.Get<Replication.Replicator>();
+        if (!replica.CanAccept)
+        {
+            await WriteAsync($"{tag} NO [UNAVAILABLE] Not taking mail at the moment, try again later", ct);
+            return;
+        }
         var id = store.AddMessage(folder.OwnerId, folder.Id, raw, flags.Read, received);
         store.SetImapFlags(folder.OwnerId, id, flags.Read, flags.Flagged, flags.Flags);
         var number = store.ImapMessages(folder.OwnerId, folder.Id).First(m => m.Id == id).Uid;
         if (_selected?.Id == folder.Id) await RefreshAsync(ct);
+        if (!await replica.CommittedAsync())
+        {
+            await WriteAsync($"{tag} NO [UNAVAILABLE] The message could not be stored safely, try again later", ct);
+            return;
+        }
         await WriteAsync($"{tag} OK [APPENDUID {Validity(folder.Id)} {number}] APPEND completed", ct);
     }
 
@@ -779,17 +910,21 @@ internal sealed class ImapSession(ServerOptions options, MailStore store, Authen
         if (_selected is null || _user is null) return;
         var now = store.FindFolder(_user.Id, _selected.Id) is null ? [] : store.ImapMessages(_selected.OwnerId, _selected.Id);
         var present = now.ToDictionary(m => m.Uid);
+        var gone = new List<long>();
         for (var i = _messages.Count - 1; i >= 0; i--)
             if (!present.ContainsKey(_messages[i].Uid))
             {
-                await WriteAsync($"* {i + 1} EXPUNGE", ct);
+                if (_qresync) gone.Add(_messages[i].Uid);
+                else await WriteAsync($"* {i + 1} EXPUNGE", ct);
                 _messages.RemoveAt(i);
             }
+        if (gone.Count > 0) await WriteAsync($"* VANISHED {string.Join(',', gone.Order())}", ct);
         for (var i = 0; i < _messages.Count; i++)
             if (present[_messages[i].Uid] is var latest && latest != _messages[i])
             {
                 _messages[i] = latest;
-                await WriteAsync($"* {i + 1} FETCH (UID {latest.Uid} FLAGS {Flags(latest)})", ct);
+                var change = _condstore ? $" MODSEQ ({latest.ModSeq})" : "";
+                await WriteAsync($"* {i + 1} FETCH (UID {latest.Uid} FLAGS {Flags(latest)}{change})", ct);
             }
         var known = _messages.Count == 0 ? 0 : _messages[^1].Uid;
         var added = now.Where(m => m.Uid > known).ToList();

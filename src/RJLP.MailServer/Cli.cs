@@ -38,6 +38,10 @@ public static class Cli
           sites list                            the further sites
           sites keys                            show the recovery key of every database
           sites set-key <main|id> <key>         put a recovery key back (stop the server first)
+          ha status                             show whether there is a standby server
+          ha standby [port]                     make this server a standby (stop the server first)
+          ha takeover                           make the standby the main server (stop it first)
+          ha off                                forget the standby pairing (stop the server first)
           backup create [--differential]        back up now
           backup list
           backup restore <file> [--only <list>] restore (stop the server first); list is made of
@@ -125,6 +129,42 @@ public static class Cli
                 return 0;
             }
 
+            if (rest is ["ha", ..])
+            {
+                if (rest is ["ha", "status"])
+                {
+                    var state = Replication.ReplicationState.Load(options);
+                    Console.WriteLine(state.Role switch
+                    {
+                        "standby" => $"Standby. Last confirmed by the main server: {state.LastSync?.ToString("u") ?? "never"}.",
+                        "primary" when state.Replaced => "Replaced: the standby has taken over.",
+                        "primary" when state.Address.Length > 0 => $"Main server, copying to {state.Address}{(state.Alone ? " (carrying on without it)" : "")}.",
+                        _ => "No standby."
+                    });
+                    return 0;
+                }
+                using var held = Backup.Restore.LockData(options); // the server is stopped
+                switch (rest)
+                {
+                    case ["ha", "standby", ..]:
+                        var port = rest.Count > 2 && int.TryParse(rest[2], out var chosen) ? chosen : 8460;
+                        Console.WriteLine("Choose the password that allows taking over.");
+                        var code = Replication.ReplicationListener.MakeStandby(options, ReadPassword(fromStdin), port);
+                        Console.WriteLine($"This server is now a standby. Start it, then enter this pairing code on the main server:\n{code}");
+                        return 0;
+                    case ["ha", "takeover"]:
+                        Replication.ReplicationListener.TakeOver(options);
+                        Console.WriteLine("Taken over. Start the server, and point your mail address at this computer.");
+                        return 0;
+                    case ["ha", "off"]:
+                        File.Delete(Replication.ReplicationState.FileOf(options));
+                        Console.WriteLine("This server is on its own again.");
+                        return 0;
+                    default:
+                        throw new ArgumentException("Say ha status, ha standby [port], ha takeover or ha off.");
+                }
+            }
+
             // Without opening the database: this only asks whether the running server is there.
             if (rest is ["health"])
             {
@@ -187,6 +227,10 @@ public static class Cli
                     Console.WriteLine($"That server also had these sites: {string.Join(", ", others)}. Restore each from its own backup.");
                 return 0;
             }
+
+            // Opening a database on a standby would disturb the copy.
+            if (Replication.ReplicationState.Load(options).Role == "standby")
+                throw new ArgumentException("This server is a standby. Do this on the main server, or take over first.");
 
             Sites.SiteDatabase.Protect(options, convert: false);
             using var store = new MailStore(ServerHost.DatabaseFile(options), options.DatabaseKey) { RecoveryDays = options.Filtering.RecoverableDays };
@@ -293,6 +337,18 @@ public static class Cli
         using var held = Backup.Restore.LockData(options);
         while (true)
         {
+            if (Replication.ReplicationState.Load(options).Role == "standby")
+            {
+                var standby = Replication.StandbyHost.Build(options);
+                await standby.StartAsync();
+                Admin.ConfigFile.MarkGood(options.ConfigFile);
+                await standby.WaitForShutdownAsync();
+                var took = standby.Services.GetRequiredService<Replication.StandbyHost.Outcome>().TookOver;
+                await standby.DisposeAsync();
+                if (!took) return;
+                options = Admin.ConfigFile.Load(config);
+                continue;
+            }
             if (Backup.Restore.IsPending(options))
             {
                 // Requested from the web interface; the server is down now, so files can be replaced.

@@ -20,9 +20,32 @@ public sealed record Check(string Area, string Name, string Status, string Detai
 /// connections in.
 /// </summary>
 public sealed class ConnectionTest(ServerOptions options, CertificateProvider certificates, DnsLookup dns, ImapServer imap,
-    SmtpServer smtp, IServer web, Backup.BackupService backups, Antivirus antivirus, ClockCheck clock)
+    SmtpServer smtp, IServer web, Backup.BackupService backups, Antivirus antivirus, ClockCheck clock,
+    Storage.MailStore store)
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
+    // Who can reach the administration pages, and whether someone has said they know it is more than this computer.
+    private void AdministrationPage(List<Check> checks)
+    {
+        if (options.IsSite) return;
+        if (!FirewallRequest.Exposed(options))
+        {
+            checks.Add(new Check("Server", "Administration page", "ok", "Only this computer can reach it."));
+            return;
+        }
+        var ack = AdminApi.ExposureAcknowledged(options, store);
+        var detail = $"Reachable from outside, on {options.Admin.Address} port {options.Admin.Port}. " +
+            (ack is null ? "Nobody has acknowledged this yet."
+                : $"Acknowledged by {ack.By} on {store.LocalTime(0, ack.At):d MMMM yyyy, HH:mm}.") +
+            (!OperatingSystem.IsWindows() ? " Open the port in this computer's firewall if others cannot connect."
+                : FirewallRequest.Opened() == options.Admin.Port ? " The port is open in the Windows Firewall."
+                : " The Windows Firewall has not been opened for it; that takes up to a minute, or run the install script again.") +
+            (options.Security.AdminNetworks.Count + options.Security.AdminCountries.Count == 0
+                ? " Any address may try to sign in: limit this under Settings, Security or Country filtering." : "") +
+            (store.Admins().Any(a => store.Security(a).Secret.Length == 0) ? " Not every administrator has two-factor sign-in." : "");
+        checks.Add(new Check("Server", "Administration page", ack is null ? "warn" : "ok", detail));
+    }
 
     private async Task ClockAsync(List<Check> checks, CancellationToken ct)
     {
@@ -41,6 +64,7 @@ public sealed class ConnectionTest(ServerOptions options, CertificateProvider ce
     public async Task<List<Check>> RunAsync(CancellationToken ct)
     {
         var checks = new List<Check>();
+        AdministrationPage(checks);
         await NamesAsync(checks, ct);
         await MailRecordsAsync(checks, ct);
         Certificate(checks);

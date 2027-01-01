@@ -24,6 +24,7 @@ export function composer(context, d) {
   const importance = select([['', 'Normal'], ['high', 'High'], ['low', 'Low']], d.importance ?? '');
 
   const receipt = h('input', { type: 'checkbox', checked: !!d.receipt });
+  const delivered = h('input', { type: 'checkbox', checked: !!d.delivered });
 
   // ---- attachments ----
   // Files chosen, dropped or pasted and not yet held by the draft.
@@ -111,7 +112,7 @@ export function composer(context, d) {
   // ---- the draft ----
   const status = h('span', { class: 'muted', role: 'status' });
   const fields = () => ({ to: to.input.value, cc: cc.input.value, bcc: bcc.input.value, importance: importance.value,
-    receipt: receipt.checked, subject: subject.value, ...rich.content() });
+    receipt: receipt.checked, delivered: delivered.checked, subject: subject.value, ...rich.content() });
   const snapshot = () => JSON.stringify([fields(), chosen.map(f => `${f.name}/${f.size}`), [...removed]]);
   const payload = async files => ({ ...fields(), from: fromAlias(), replyTo: d.replyTo ?? null, forward: d.forward ?? null, draft: draftId, remove: [...removed],
     attachments: await Promise.all(files.map(async f => ({ name: f.name, data: await readFile(f, true) }))) });
@@ -194,7 +195,7 @@ export function composer(context, d) {
 
   const form = h('form', { class: 'compose-form', onsubmit: e => { e.preventDefault(); send(); } },
     choices.length > 1 && field('From', from), to.node, cc.node, bcc.node, field('Subject', subject),
-    h('div', { class: 'compose-options' }, field('Importance', importance), h('label', { class: 'check' }, receipt, 'Ask for a read receipt')),
+    h('div', { class: 'compose-options' }, field('Importance', importance), h('label', { class: 'check' }, receipt, 'Ask for a read receipt'), h('label', { class: 'check' }, delivered, 'Ask for a delivery receipt')),
     h('div', { class: 'picks' }, signature, template), rich.node,
     field('Attach files', picker, 'You can also drop files anywhere on this message.'), attachedList,
     h('div', { class: 'actions' }, h('button', { class: 'primary send', title: 'Send (Ctrl+Enter)' }, 'Send'), scheduling,

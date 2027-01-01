@@ -290,14 +290,16 @@ public sealed partial class BackupService(ServerOptions options, MailStore store
                         () => Snapshot(source, copy, options.DatabaseKey));
                     using (var db = new SqliteDb(copy, options.DatabaseKey))
                     {
+                        // The search index is rebuilt after a restore, so backups need not carry it.
+                        MailStore.RemoveSearchIndex(db);
                         maxId = db.Query("SELECT COALESCE(MAX(id),0) FROM messages", r => r.Long(0))[0];
                         if (!full)
                         {
                             // Content that was edited since the full backup (a draft) stays in this one.
                             db.Execute("UPDATE messages SET raw=x'', body_text='' WHERE id<=? AND revised<=?",
                                 baseline!.MaxMessageId, baseline.Taken);
-                            db.Script("VACUUM");
                         }
+                        db.Script("VACUUM"); // give back the room those took: encrypted empty pages do not compress
                         db.Script("PRAGMA journal_mode=DELETE"); // fold the log into the one file that is archived
                     }
                     var linked = CleanupService.LinkFolder(options);

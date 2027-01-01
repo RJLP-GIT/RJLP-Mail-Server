@@ -109,6 +109,13 @@ public sealed class InboundFilter(ServerOptions options, SenderChecks checks, Mo
             added += $"X-Spam: Yes\r\nX-Spam-Score: {verdictOfScanner.Score.ToString(CultureInfo.InvariantCulture)} ({verdictOfScanner.Tests})\r\n";
         }
 
+        if (filtering.JunkCountries is { Count: > 0 } && !Listed(filtering.SpamAllow, sender, address) &&
+            new SignInRules([], filtering.JunkCountries, options.CountryDatabase).ListedCountry(address) is { } country)
+        {
+            junk = true;
+            added += $"X-Spam: Yes\r\nX-Spam-Score: sent from {country}\r\n";
+        }
+
         return new Screening(added.Length == 0 ? raw : [.. Encoding.ASCII.GetBytes(added), .. raw], junk, null);
     }
 

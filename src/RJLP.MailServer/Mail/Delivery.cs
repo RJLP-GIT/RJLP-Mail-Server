@@ -9,7 +9,7 @@ namespace RJLP.MailServer.Mail;
 public sealed class SendLimitException() : MailRefusedException("You have reached the sending limit for now. Try again later, or ask your administrator.");
 
 /// <summary>Routes accepted mail to a local mailbox or the outbound queue.</summary>
-public sealed class Delivery(MailStore store, ServerOptions options, Antivirus antivirus, ILogger<Delivery> log)
+public sealed class Delivery(MailStore store, ServerOptions options, Antivirus antivirus, Replication.Replicator replica, ILogger<Delivery> log)
 {
     /// <summary>
     /// The mailbox mail to this address goes to: the address or an alias, then name+anything, then the domain's
@@ -48,13 +48,36 @@ public sealed class Delivery(MailStore store, ServerOptions options, Antivirus a
     public void Route(string sender, IEnumerable<string> recipients, byte[] raw, User? authenticated = null, bool junk = false,
         bool fromServer = false)
     {
+        // The server's own notices are let through: one of them is the warning that the standby is gone.
+        if (!fromServer && !replica.CanAccept) throw new Replication.StandbyUnavailableException();
         var list_ = recipients.Select(r => r.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         // Mail from a signed-in sender or from the server itself, which the trace must tell apart from outside mail.
         if (authenticated is not null || fromServer || sender.Length == 0) Ours.AddOrUpdate(raw, Ours);
         var origin = TraceOrigin.Address;
         if (fromServer) TraceOrigin.Address = "";
+        // What the sender asked about these recipients; the server's own messages ask nothing.
+        var asked = DeliveryRequest.Wanted;
+        DeliveryRequest.Wanted = fromServer || sender.Length == 0 ? null : ReceiptAsked(list_, raw, authenticated) ?? asked;
         try { Carry(sender, list_, raw, authenticated, junk, fromServer); }
-        finally { TraceOrigin.Address = origin; }
+        finally
+        {
+            TraceOrigin.Address = origin;
+            DeliveryRequest.Wanted = asked;
+        }
+    }
+
+    // A mail program that asks for a delivery receipt in a header, as the web pages' compose window does.
+    private IReadOnlyDictionary<string, Notify>? ReceiptAsked(List<string> recipients, byte[] raw, User? authenticated)
+    {
+        if (authenticated is null || raw.AsSpan().IndexOf("Return-Receipt-To"u8) < 0) return null;
+        try
+        {
+            using var mime = Eas.EmailData.Parse(raw);
+            if (!mime.Headers.Contains("Return-Receipt-To")) return null;
+        }
+        catch (FormatException) { return null; }
+        return recipients.ToDictionary(r => r, r => DeliveryRequest.For(r) is var given && given != Notify.Default ? given
+            : Notify.Success | Notify.Failure | Notify.Delay, StringComparer.OrdinalIgnoreCase);
     }
 
     private void Carry(string sender, List<string> list_, byte[] raw, User? authenticated, bool junk, bool fromServer)
@@ -71,7 +94,7 @@ public sealed class Delivery(MailStore store, ServerOptions options, Antivirus a
             else if (store.FindGroup(recipient) is { } list)
                 Distribute(list, sender, raw, authenticated, junk);
             else if (IsLocalDomain(DomainOf(recipient)))
-                Bounce(sender, recipient, "No such user here.", raw);
+                Bounce(sender, recipient, "No such user here.", raw, "5.1.1");
             else
             {
                 store.Enqueue(sender, recipient, raw);
@@ -228,7 +251,7 @@ public sealed class Delivery(MailStore store, ServerOptions options, Antivirus a
     {
         if (store.IsOverQuota(user))
         {
-            Bounce(sender, user.Email, "The recipient's mailbox is full.", raw);
+            Bounce(sender, user.Email, "The recipient's mailbox is full.", raw, "5.2.2");
             return;
         }
         // The owner's own blocked and allowed senders, for mail from outside.
@@ -243,6 +266,8 @@ public sealed class Delivery(MailStore store, ServerOptions options, Antivirus a
             store.AddMessage(user.Id, JunkFolder(user.Id), raw);
             store.Trace(sender, user.Email, Describe(raw), "junk", "filed as junk", Direction(user.Email, Sent(raw, authenticated)));
             log.LogInformation("Filed a message from <{Sender}> as junk for {User}", sender, user.Email);
+            // Only our own people hear about junk: a report to a forged sender is junk of our making.
+            if (authenticated is not null) ReportDelivered(sender, user.Email, raw);
             return;
         }
         // Only the stored copy is unpacked: what is forwarded stays as signed by its sender.
@@ -266,6 +291,7 @@ public sealed class Delivery(MailStore store, ServerOptions options, Antivirus a
         if (rules.Flagged) store.SetFlagged(user.Id, id, true);
         foreach (var folder in rules.Copies) store.AddMessage(user.Id, folder, stored, rules.Read);
         log.LogInformation("Delivered a message from <{Sender}> to {User}", sender, user.Email);
+        ReportDelivered(sender, user.Email, raw);
         store.Trace(sender, user.Email, Describe(raw), "delivered", rules.Folder is null ? "to the Inbox" : "moved by a rule",
             Direction(user.Email, Sent(raw, authenticated)));
         if (rules.Folder is null) Delivered?.Invoke(user, raw);
@@ -370,7 +396,7 @@ public sealed class Delivery(MailStore store, ServerOptions options, Antivirus a
         var address = list.Address!;
         if (!MayPost(list, authenticated))
         {
-            Bounce(sender, address, "You are not allowed to post to this list.", raw);
+            Bounce(sender, address, "You are not allowed to post to this list.", raw, "5.7.1");
             return;
         }
         // A list member elsewhere may forward back to us; the header stops the message going round forever.
@@ -393,29 +419,41 @@ public sealed class Delivery(MailStore store, ServerOptions options, Antivirus a
     }
 
     /// <summary>Sends a non-delivery report to a local sender. Never bounces a bounce (empty sender).</summary>
-    public void Bounce(string sender, string recipient, string reason, byte[] original)
+    /// <param name="sender">The envelope sender of the message.</param>
+    /// <param name="recipient">Who it could not be delivered to.</param>
+    /// <param name="reason">Why, in words.</param>
+    /// <param name="original">The message.</param>
+    /// <param name="status">The enhanced status code (RFC 3463).</param>
+    /// <param name="asked">What the sender asked to be told, when it is not the request being routed now.</param>
+    public void Bounce(string sender, string recipient, string reason, byte[] original, string status = "5.0.0", Notify? asked = null)
     {
         log.LogWarning("Delivery from <{Sender}> to <{Recipient}> failed: {Reason}", sender, recipient, reason);
         store.Trace(sender, recipient, Describe(original), "failed", reason, Direction(recipient, Sent(original, null)));
-        if (sender.Length == 0 || store.FindRecipient(sender) is not { } user) return;
+        if (!DeliveryRequest.Failures(asked ?? DeliveryRequest.For(recipient))) return;
+        Report(sender, recipient, ReportAction.Failed, status, reason, original, outside: false);
+    }
 
-        using var report = new MimeMessage();
-        report.From.Add(new MailboxAddress("Mail Delivery System", $"postmaster@{DomainOf(user.Email)}"));
-        report.To.Add(new MailboxAddress(user.DisplayName, user.Email));
-        report.Subject = "Undeliverable message";
-        var body = new Multipart("mixed")
-        {
-            new TextPart("plain") { Text = $"Your message to {recipient} could not be delivered.\r\n\r\n{reason}\r\n" }
-        };
-        body.Add(new MimePart("application", "octet-stream")
-        {
-            Content = new MimeContent(new MemoryStream(original)),
-            ContentDisposition = new ContentDisposition(ContentDisposition.Attachment),
-            FileName = "original.eml"
-        });
-        report.Body = body;
-        using var ms = new MemoryStream();
-        report.WriteCrlf(ms);
-        store.AddMessage(user.Id, store.FolderOfType(user.Id, FolderType.Inbox).Id, ms.ToArray());
+    private void ReportDelivered(string sender, string recipient, byte[] original)
+    {
+        if (DeliveryRequest.For(recipient).HasFlag(Notify.Success))
+            Report(sender, recipient, ReportAction.Delivered, "2.0.0", "", original, outside: true);
+    }
+
+    /// <summary>
+    /// Tells a sender what became of a message. A local sender finds the report in the Inbox; one elsewhere is
+    /// sent it only when "outside" says they asked for it.
+    /// </summary>
+    public void Report(string sender, string recipient, ReportAction action, string status, string reason, byte[] original,
+        bool outside)
+    {
+        if (sender.Length == 0) return;
+        var user = store.FindRecipient(sender);
+        if (user is null && (!outside || IsLocalDomain(DomainOf(sender)))) return;
+        if (user is null && !MailboxAddress.TryParse(sender, out _)) return;
+        var domain = DomainOf(user?.Email ?? recipient);
+        var report = DeliveryReport.Build(options.Hostname, domain,
+            new MailboxAddress(user?.DisplayName ?? "", user?.Email ?? sender), recipient, action, status, reason, original);
+        if (user is not null) store.AddMessage(user.Id, store.FolderOfType(user.Id, FolderType.Inbox).Id, report);
+        else store.Enqueue("", sender, report); // an empty sender: a report is never reported on
     }
 }

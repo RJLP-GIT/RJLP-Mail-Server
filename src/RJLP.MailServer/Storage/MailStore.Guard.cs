@@ -50,7 +50,10 @@ public sealed partial class MailStore
             CREATE TABLE IF NOT EXISTS app_sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,
               user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, token TEXT NOT NULL UNIQUE,
               stamp TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL, label TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS web_sessions(token TEXT PRIMARY KEY, area TEXT NOT NULL, subject TEXT NOT NULL,
+              stamp TEXT NOT NULL, expires INTEGER NOT NULL);
             """);
+        Column("web_sessions", "created", "INTEGER NOT NULL DEFAULT 0");
         // 0 follows the server's limit, -1 is no limit.
         Column("users", "send_limit", "INTEGER NOT NULL DEFAULT 0");
         // Attachment names, one a line; null in entries from before they were recorded.
@@ -60,6 +63,8 @@ public sealed partial class MailStore
         Column("trace", "ip", "TEXT");
         Column("trace", "direction", "TEXT NOT NULL DEFAULT ''");
         Column("queue", "origin", "TEXT NOT NULL DEFAULT ''");
+        Column("queue", "notify", "INTEGER NOT NULL DEFAULT 0");
+        Column("queue", "warned", "INTEGER NOT NULL DEFAULT 0");
     }
 
     // ---- send limits ----

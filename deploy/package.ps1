@@ -64,6 +64,7 @@ try {
         if ($rid -eq 'win-x64') {
             Copy-Item (Join-Path $root 'deploy\install-windows.ps1') (Join-Path $folder 'deploy')
             Copy-Item (Join-Path $root 'deploy\upgrade-helper-windows.ps1') (Join-Path $folder 'deploy')
+            Copy-Item (Join-Path $root 'deploy\firewall-helper-windows.ps1') (Join-Path $folder 'deploy')
             Copy-Item (Join-Path $root 'deploy\modules\*.ps1') (Join-Path $folder 'deploy\modules')
             $archive = Join-Path $output "$name.zip"
             Invoke-Checked $tar @('-a', '-cf', $archive, '-C', $staging, $name)

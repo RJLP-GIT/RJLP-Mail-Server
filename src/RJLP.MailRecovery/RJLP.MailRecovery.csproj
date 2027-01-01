@@ -7,7 +7,7 @@
     <AssemblyName>RJLP-Mail-Emergency-Recovery</AssemblyName>
     <Product>RJLP-Mail Emergency Recovery</Product>
     <AssemblyTitle>RJLP-Mail Emergency Recovery</AssemblyTitle>
-    <Version>2.0.2</Version>
+    <Version>2.1.0</Version>
     <Copyright>Copyright (C) 2026 Ryan L</Copyright>
     <PackageLicenseExpression>GPL-2.0-or-later</PackageLicenseExpression>
     <ImplicitUsings>enable</ImplicitUsings>

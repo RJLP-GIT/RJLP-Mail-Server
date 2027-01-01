@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace RJLP.MailServer;
 
 /// <summary>Who the identity provider says has signed in, or what went wrong.</summary>
-public sealed record OidcResult(string? Email, bool Admin, string? Error);
+public sealed record OidcResult(string? Email, bool Admin, string? Error, int? Stay = null);
 
 /// <summary>
 /// Single sign-on with OpenID Connect: the authorization code flow with PKCE. The identity token is read from the
@@ -18,7 +18,7 @@ public sealed class OidcService
     /// <summary>Ties an answer to the browser that asked.</summary>
     public const string Cookie = "__Host-rjlp-mail-sso";
 
-    private sealed record Pending(string Verifier, string Nonce, string Redirect, string Browser, bool Admin, DateTime Expires);
+    private sealed record Pending(string Verifier, string Nonce, string Redirect, string Browser, bool Admin, DateTime Expires, int? Stay = null);
 
     private readonly ConcurrentDictionary<string, Pending> _pending = new();
     private readonly ServerOptions _options;
@@ -72,7 +72,8 @@ public sealed class OidcService
             // The webmail address is the server's own name; the administration pages are reached as they are reached.
             var port = http.Request.Host.Port is { } p && p != 443 ? $":{p}" : "";
             var redirect = $"https://{(admin ? http.Request.Host.Value : _options.Hostname + port)}{callbackPath}";
-            _pending[state] = new Pending(verifier, nonce, redirect, Hash(browser), admin, DateTime.UtcNow.AddMinutes(10));
+            _pending[state] = new Pending(verifier, nonce, redirect, Hash(browser), admin, DateTime.UtcNow.AddMinutes(10),
+                int.TryParse(http.Request.Query["stay"], out var stay) ? stay : null);
             http.Response.Cookies.Append(Cookie, browser, new CookieOptions
                 { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/", MaxAge = TimeSpan.FromMinutes(10) });
             var query = new Dictionary<string, string>
@@ -128,7 +129,7 @@ public sealed class OidcService
                            (checkedIt.ValueKind == JsonValueKind.True || checkedIt.ValueKind == JsonValueKind.String && checkedIt.GetString() == "true");
             // An address the provider has not checked may be anyone's, unless the administrator vouches for the provider.
             var email = verified || _options.Oidc.TrustUnverifiedEmail ? Text("email") : "";
-            return email.Contains('@') ? new(email, admin, null) : new(null, admin, "The sign-in service did not give a verified email address.");
+            return email.Contains('@') ? new(email, admin, null, pending.Stay) : new(null, admin, "The sign-in service did not give a verified email address.");
         }
         catch (Exception ex) when (Expected(ex))
         {

@@ -82,6 +82,7 @@ What a signed-in administrator may call depends on their role. See [Roles](#role
 
 1. **Not set up yet:** the reply is `{"setup":{"token","secret","qr"}}`. Put the secret into an authenticator app, then
    send `POST /mail/api/setup` with `{"token","code"}`. The reply holds the recovery codes and signs you in.
+   To sign in without setting it up, send `POST /mail/api/setup/skip` with `{"token"}`.
 2. **Set up, no code sent:** 401 with `"totpRequired": true`. Send the request again with `code`.
 3. **Code accepted:** `{"ok": true}` and the session cookie. A recovery code works in place of a code, once.
 
@@ -97,7 +98,7 @@ All paths below start with `/api`.
 |---|---|---|
 | `GET /session` | | Who is signed in, their role and permissions, and whether first setup is needed. |
 | `POST /setup` | `name, password, token` | Creates the first administrator, with the code in `admin-setup-token.txt`. |
-| `POST /login` | `name, password, code` | Signs in. |
+| `POST /login` | `name, password, code, stay` | Signs in. `stay` is minutes: 30, 60, 240, 480, 1440, 10080, 20160 or 43200. |
 | `POST /logout` | | Signs out. |
 | `POST /admin/password` | `current, password` | Changes your password. |
 | `POST /admin/totp/begin`, `/enable`, `/disable` | `password, code` | Sets up or removes your two-factor sign-in. |
@@ -119,6 +120,12 @@ All paths below start with `/api`.
 | `DELETE /aliases?address=` | | Removes an address. |
 | `POST /users/{id}/devices/{device}/{action}` | | `approve`, `wipe`, `unwipe` or `remove` a phone. |
 | `POST /users/{id}/webmail/reset` | | Resets webmail two-factor. |
+| `GET /vulnerabilities` | | Settings, the last vulnerability check and how far the CVE list is read (`cve`). Full administrators. |
+| `PUT /vulnerabilities` | `check, patch, cveOrg` | `patch` is `security`, `all` or `off`. `cveOrg` searches the official CVE list. |
+| `POST /vulnerabilities/check` | | Checks now and returns the result. |
+| `POST /vulnerabilities/acknowledge` | `name, ids, undo` | Sets findings of a component aside, so they stop warning. No `ids` means all it has now. |
+| `GET /vulnerabilities/updates` | | For each affected library, SQLite or runtime: the newer package there is, if any. Asks nuget.org. |
+| `POST /vulnerabilities/update` | `name, password` | Replaces that component and restarts. A signed-in administrator only, not a token. |
 | `POST /users/{id}/helpdesk-reset` | `password, mustChange` | Sets a new password. |
 | `GET`, `PUT /users/{id}/password-state` | `on` | Whether a new password is asked for at next webmail sign-in. |
 | `GET`, `PUT /users/{id}/profile` | `firstName, lastName, jobTitle, department, phone, mobile, fax, office, street, city, state, postalCode, country` | Contact details. |
@@ -152,6 +159,8 @@ administrators allowed to open mailboxes.
 | `POST /dkim` | | Makes a DKIM key. |
 | `GET /security` | | Failed sign-ins, lockouts and block and allow rules. |
 | `POST /security/unlock` | `address` | Lifts a lockout. |
+| `GET /geoip`, `POST /geoip/update` | | The country database, and fetching a newer one. Full administrators. |
+| `POST /admin/exposure/acknowledge` | | Dismisses the warning that the pages are reachable from outside. Full administrators. |
 | `POST /security/blocks` | `kind` (`sender` or `ip`), `value, allow, note` | Adds a rule. A sender is an address or `@domain`. |
 | `DELETE /security/blocks/{ruleId}` | | Removes a rule. |
 | `GET`, `PUT /reports` | `mailbox` | DMARC and TLS reports, and where they arrive. |
@@ -174,6 +183,12 @@ administrators allowed to open mailboxes.
 | `GET /logs/files/{name}` | | Downloads a log file. |
 | `POST /logs/level` | `level, keepDays` | `Error`, `Warning`, `Information` or `Debug`. |
 | `GET /storage` | | Where files are and the space left. |
+| `GET`, `PUT /logs/forward` | `host, port, transport` | Sending the log to a syslog collector (`udp`, `tcp` or `tls`). |
+| `GET /ha` | | The standby server: state, last confirmation, problems. |
+| `POST /ha/connect` | `address, code` | Pairs with a waiting standby. |
+| `POST /ha/alone` | | Takes mail without an unreachable standby until it returns. |
+| `DELETE /ha` | | Ends the pairing. |
+| `POST /ha/standby` | `takeoverPassword, port, password` | Makes this server a standby and restarts; answers `code`. |
 | `GET`, `PUT /alerts` | `enabled, to, certificateDays, diskFreeMb, queueMinutes` | Email alerts. |
 | `POST /alerts/test` | | Sends a test alert. |
 | `GET /antivirus`, `POST /antivirus/test` | | Virus scanner state and test. |
@@ -289,8 +304,9 @@ far as the sharing allows.
 | Method and path | Body or query | What it does |
 |---|---|---|
 | `GET /session` | | The signed-in user, aliases and branding. |
-| `POST /login` | `email, password, code, app` | `app: true` keeps an installed web app signed in. |
-| `POST /setup` | `token, code, app` | Finishes two-factor setup. |
+| `POST /login` | `email, password, code, app, stay` | `app: true` keeps an installed web app signed in. `stay` as above. |
+| `POST /setup` | `token, code, app, stay` | Finishes two-factor setup. |
+| `POST /setup/skip` | `token, stay` | Signs in without it, while setup chances last. |
 | `POST /password` | `current, password` | Changes the password. |
 | `POST /logout` | | Signs out. |
 | `POST /passkey/challenge`, `/passkey/login` | | Passkey sign-in. |
@@ -420,6 +436,7 @@ These follow their published specifications, so use a library or client for the 
 | Autodiscover | `/autodiscover/autodiscover.xml` | Address and password |
 | CalDAV and CardDAV | `/dav/` (also `/.well-known/caldav`, `/.well-known/carddav`) | Address and password or app password |
 | IMAP | ports 143 (STARTTLS) and 993 (TLS) | Address and password or app password |
+| POP3 | ports 110 (STLS) and 995 (TLS), when switched on | Address and password or app password |
 | SMTP | ports 25 (inbound) and 587 (sending) | Sign-in needed to send |
 | ManageSieve | port 4190, when switched on | Address and password |
 

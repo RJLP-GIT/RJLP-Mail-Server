@@ -114,6 +114,8 @@ app.MapGet("/api/list", (string? folder) =>
     catch (UnauthorizedAccessException) { throw new ArgumentException("You may not look in that folder."); }
 });
 
+app.MapPost("/api/inspect", (OpenRequest request) => Results.Json(new { needs = Source.Needs(request.File) }));
+
 app.MapPost("/api/open", async (OpenRequest request) =>
 {
     if (Busy()) throw new ArgumentException("A recovery is running. Stop it first.");

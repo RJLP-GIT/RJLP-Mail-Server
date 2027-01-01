@@ -2,6 +2,156 @@
 
 Each release takes its notes from its own section here, so add one before tagging a new version.
 
+## 2.1.0
+
+### New: choose how long to stay logged in
+
+Both sign-in pages, webmail and administration, have **Stay logged in for:** with 30 minutes, 1 hour, 4 hours,
+8 hours, 1 day, 7 days, 14 days and 30 days. The browser remembers the last choice.
+
+- **30 minutes** (the default) is as before: signed out after 30 minutes without use, or when the server restarts.
+- **Longer choices** count from when you sign in, and last through browser and server restarts. Signing out, a new
+  password, disabling the mailbox or resetting two-factor ends them.
+- Passkeys and single sign-on follow the same choice. The installed webmail app stays signed in as before.
+- Signing in after **Skip for now** on two-factor setup lasts at most one day.
+- **Longest allowed:** *Settings → Security* sets the most that may be chosen, separately for administrators and
+  webmail, for every site. Lowering it also ends older, longer sign-ins. The installed webmail app is not limited by it.
+
+### New: more protection for the sign-in pages
+
+- **Accounts guessed at from many addresses are guarded.** After three times the failed sign-ins that lock out one
+  address, web sign-in to that account is refused from places it has not been signed in to before, for the lockout
+  time. Its owner, mail programs and phones are not affected.
+- **One address is limited** to 30 tries a minute on the sign-in calls.
+- **HTTPS is insisted on** by browsers that have visited (HSTS).
+- Wrong two-factor codes on the administration page count against the account as well as the address.
+
+### New: country filtering with MaxMind GeoLite2
+
+- A new page, *Settings → Country filtering*, keeps sign-in restrictions and incoming-mail filtering in separate
+  panels. Networks stay under *Settings → Security*.
+- On that page, enter a free MaxMind account ID and licence key; the server downloads the **GeoLite2
+  Country** database, checks daily for a newer one and copies it to a standby server. **Download now** fetches it at
+  once. The database is not part of the packages.
+- The existing country limits for the administration pages and webmail use it. A `.mmdb` file or a CSV of your own
+  can still be named instead.
+- **Allowed countries are a whitelist only:** once you name one, every other country is refused.
+- **New:** **blocked countries** for the administration pages, webmail and password reset, and phones and mail
+  programs. Only the named countries are refused. A country on both lists is refused.
+- The password reset page (`/reset`) now obeys the webmail networks and countries.
+- **New:** *Countries phones and mail programs may sign in from* (ActiveSync, Outlook, IMAP, POP3, SMTP sending,
+  calendars and contacts). Receiving mail from other servers is never filtered by country.
+
+### New: mail from chosen countries goes to Junk
+
+*Settings → Country filtering → Countries whose mail goes to Junk Email*, using the country database. The sending
+server's address is looked up. Nothing is refused, so nothing is lost; local addresses, unknown countries and senders
+on the spam allow list are left alone.
+
+### Fixed: mail rules port in the Windows firewall
+
+The installer's firewall rule now includes **4190** (ManageSieve), so mail programs elsewhere can manage rules.
+
+### New: administration from outside, opened and shown
+
+- When the administration **listen address** is set to anything but this computer, the **Windows Firewall rule**
+  gets the administration port, and loses it again when set back. A small task installed by the install script does
+  this within a minute of the server starting. `-NoFirewallControl` leaves the firewall to you. On Linux and Docker,
+  open the port yourself.
+- A **warning** on the administration pages says they are reachable from outside, until a full administrator
+  presses **Dismiss**. It returns if the address or port changes.
+- *Server → Health* shows who acknowledged it and when, whether the port is open, and whether any address may try
+  to sign in or an administrator lacks two-factor.
+
+### Changed: Emergency Recovery asks only for what a file needs
+
+The opening screen looked as if the backup password, the recovery key and a key file were all required. It now looks
+at the file you choose and asks for one thing: the password of a protected backup, or, for a database or an
+unprotected backup, either the recovery key or the key file. It says so when nothing is needed.
+
+### New: vulnerability checking and patching
+
+*Server → Vulnerabilities* (full administrators, first site) looks up everything the server is built from in the
+public vulnerability databases: its libraries and the .NET runtime, SQLite, ClamAV and Spam Scanner.
+
+- **The official CVE list (cve.org)** is searched too, from
+  [CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5), so a new record shows before other databases
+  have taken it in. The first time downloads about 700 MB (3 GB free disk space needed while it is read); after
+  that only each day's changes are fetched. Turn it off on the same page.
+- **Checked every day**, with **Check now** for straight away. Each finding shows its number, severity, the version
+  that fixes it and a link. A source that cannot be reached is reported as not checked, never as clean.
+- **Warnings** on the Home page and, if alerts are on, by email.
+- **Modules are patched by themselves** when a known vulnerability has a newer release from its maker. You can
+  choose *every new release* or *never* instead.
+- **Libraries, SQLite and the .NET runtime can be updated from the page** when their maker has a newer package than
+  the one installed: the package is downloaded from nuget.org, checked against its published hash and installed by
+  the upgrade helper, which puts the old files back if the server does not answer. Needs your password. Where there
+  is no newer package yet, the page says so.
+- **Update now** for ClamAV and Spam Scanner directly from the same page.
+- **Findings are a collapsible tree** (component, severity, finding) instead of long tables.
+- **Acknowledge** one finding or all of a component's: warnings and alerts stop for those, who and when is
+  recorded, and **Undo** brings them back. Faults published later warn again.
+- **Known at this release:** the bundled encrypted SQLite (SQLite3 Multiple Ciphers 2.8.0) holds SQLite 3.54.1. The
+  faults fixed in SQLite 3.55.0 are listed on the page until its maker releases a build with it.
+- Only component names and version numbers are sent, to osv.dev and nvd.nist.gov; release lists and the CVE list are
+  downloaded from Microsoft and GitHub, and the list is searched on your server.
+- For the project itself: Dependabot proposes library updates, and a daily check fails when a library in use has a
+  published vulnerability.
+
+### Changed: two-factor setup can be put off
+
+The two-factor setup screen at webmail sign-in now has **Skip for now**. Each time the screen is shown uses one of
+the allowed chances (5 unless changed under *Settings → Sign-in services*). After the last one, an administrator has
+to reset the mailbox before it can sign in to webmail again. Until it is set up, that mailbox's webmail is protected
+by its password alone, and the installed app does not stay signed in.
+
+### New: high availability with a standby server
+
+A second computer can now hold a complete copy of the server and take its place. Set it up under
+*Server → High availability*. See [High availability](docs/high-availability.md).
+
+- **No accepted message exists on one computer only.** Incoming SMTP, sending from phones, Outlook and webmail,
+  and messages uploaded over IMAP are confirmed only after the standby has written them to its disk.
+- **If the standby cannot be reached, mail is not taken** (senders try again later) until it returns, or until you
+  choose *Carry on without the standby*.
+- Works on one network or across the internet with no VPN: one TCP port (8460) on the standby, TLS with a pinned
+  certificate and a pairing secret.
+- Copies mailboxes, calendars, contacts, every site, settings, certificates, keys and large attachments.
+- **Take over with one button** on the standby, which starts with the main server’s settings. An old server that
+  comes back is told it was replaced and stops taking and sending mail. An optional script can update DNS or move an
+  address.
+- Command line: `ha status`, `ha standby`, `ha takeover`, `ha off`.
+
+### New: POP3
+
+For programs and equipment that only collect mail. Off until a port is set under *Settings → Network and ports*
+(normally 110 with STLS and 995 with TLS). It offers the Inbox, moves what a program deletes to *Deleted Items*
+instead of destroying it, and can be switched off per mailbox.
+
+### Mail programs and delivery
+
+- **Faster IMAP resynchronisation** (CONDSTORE and QRESYNC): a program coming back asks only for what changed.
+- **Standard bounce messages and delivery receipts** (DSN): bounces now name the recipient, reason and status code
+  in the standard form; senders can ask to be told of success or delay; webmail has *Ask for a delivery receipt*.
+  A note is also sent once when a message has been waiting four hours.
+- **Faster search** of message text, using a search index that is built in the background after upgrading.
+
+### Running the server
+
+- **Log forwarding** to a syslog collector over UDP, TCP or TLS, on the *Logs* page.
+- **Load balancer support** (PROXY protocol 1 and 2) for SMTP, IMAP, ManageSieve and HTTPS, under
+  *Settings → Security*.
+
+### Project
+
+- Automated tests are now part of the repository and run on Windows and Linux for every change.
+- Added `SECURITY.md`: how to report a security problem.
+
+### Upgrading
+
+Nothing needs to be done. The first start adds to the database and builds the search index in the background.
+For a standby, install the same version on both computers and upgrade the standby first.
+
 ## 2.0.2
 
 ### New: RJLP-Mail Emergency Recovery

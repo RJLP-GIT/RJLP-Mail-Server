@@ -1,0 +1,15 @@
+# Opens a pull request when a library or a workflow step has a newer or patched version.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directories: ["/src/*", "/tests/*"]
+    schedule:
+      interval: daily
+    groups:
+      libraries:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

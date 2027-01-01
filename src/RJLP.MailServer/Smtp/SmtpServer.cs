@@ -12,7 +12,7 @@ namespace RJLP.MailServer.Smtp;
 /// requires authentication and may send anywhere.
 /// </summary>
 public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery delivery, Authenticator auth,
-    CertificateProvider certificates, InboundFilter filter, Gatekeeper gatekeeper, Sites.SiteHost sites, ILogger<SmtpServer> log) : IHostedService
+    CertificateProvider certificates, InboundFilter filter, Gatekeeper gatekeeper, Sites.SiteHost sites, Replication.Replicator replica, ILogger<SmtpServer> log) : IHostedService
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly List<TcpListener> _listeners = [];
@@ -110,15 +110,19 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
         private User? _user;
         private string? _sender;
         private readonly List<string> _recipients = [];
+        // What each recipient's sender asked to be told (RFC 3461).
+        private readonly Dictionary<string, Mail.Notify> _notify = new(StringComparer.OrdinalIgnoreCase);
         private int _errors;
 
-        private readonly IPAddress _remote = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
+        private IPAddress _remote = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
         private ServerOptions Options => server.Options;
 
         private bool AuthAllowed => submission && (_tls || Options.Smtp.AllowInsecureAuth);
 
         public async Task RunAsync(CancellationToken ct)
         {
+            if (Mail.ProxyProtocol.Expected(Options.Security.TrustedProxies, _remote))
+                _remote = await Mail.ProxyProtocol.ReadAsync(_stream, ct) ?? _remote;
             if (server.Store.IpRule(_remote) == false)
             {
                 await ReplyAsync("554 5.7.1 Connections from this address are not accepted", ct);
@@ -152,7 +156,7 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                         _helo = new string(arg.Where(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '[' or ']' or ':').Take(255).ToArray());
                         Reset();
                         if (verb == "HELO") { await ReplyAsync($"250 {Options.Hostname}", ct); break; }
-                        var extensions = new List<string> { Options.Hostname, $"SIZE {Options.MaxMessageBytes}", "8BITMIME", "SMTPUTF8", "ENHANCEDSTATUSCODES" };
+                        var extensions = new List<string> { Options.Hostname, $"SIZE {Options.MaxMessageBytes}", "8BITMIME", "SMTPUTF8", "ENHANCEDSTATUSCODES", "DSN" };
                         if (!_tls) extensions.Add("STARTTLS");
                         if (AuthAllowed && _user is null) extensions.Add("AUTH PLAIN LOGIN");
                         await ReplyAsync(string.Join("\r\n", extensions.Select((e, i) => (i == extensions.Count - 1 ? "250 " : "250-") + e)), ct);
@@ -220,6 +224,7 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
             if (_user is null) server = _listener;
             _sender = null;
             _recipients.Clear();
+            _notify.Clear();
         }
 
         private async Task AuthAsync(string arg, CancellationToken ct)
@@ -300,6 +305,12 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                 await ErrorAsync("553 5.7.1 Sender address is not yours", ct);
                 return;
             }
+            // Said before the message is sent, to save sending it for nothing.
+            if (!server.Replica.CanAccept)
+            {
+                await ReplyAsync("451 4.3.0 Not taking mail at the moment, try again later", ct);
+                return;
+            }
             Reset();
             _sender = address;
             await ReplyAsync("250 2.1.0 OK", ct);
@@ -340,7 +351,7 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
         private async Task RecipientAsync(string arg, CancellationToken ct)
         {
             if (_sender is null) { await ErrorAsync("503 5.5.1 Need MAIL first", ct); return; }
-            if (!TryParsePath(arg, "TO:", out var address, out _) || !address.Contains('@') || address.StartsWith('@') || address.EndsWith('@'))
+            if (!TryParsePath(arg, "TO:", out var address, out var parameters) || !address.Contains('@') || address.StartsWith('@') || address.EndsWith('@'))
             {
                 await ErrorAsync("501 5.5.4 Syntax: RCPT TO:<address>", ct);
                 return;
@@ -378,8 +389,32 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                 await ReplyAsync(refusal, ct);
                 return;
             }
+            if (Asked(parameters) is not { } asked)
+            {
+                await ErrorAsync("501 5.5.4 NOTIFY is NEVER, or any of SUCCESS, FAILURE and DELAY", ct);
+                return;
+            }
             _recipients.Add(address);
+            if (asked != Mail.Notify.Default) _notify[address] = asked;
             await ReplyAsync("250 2.1.5 OK", ct);
+        }
+
+        private static Mail.Notify? Asked(string parameters)
+        {
+            var given = parameters.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault(p => p.StartsWith("NOTIFY=", StringComparison.OrdinalIgnoreCase));
+            var asked = Mail.Notify.Default;
+            foreach (var word in given?[7..].Split(',') ?? [])
+            {
+                var one = word.ToUpperInvariant() switch
+                {
+                    "NEVER" => Mail.Notify.Never, "SUCCESS" => Mail.Notify.Success,
+                    "FAILURE" => Mail.Notify.Failure, "DELAY" => Mail.Notify.Delay, _ => Mail.Notify.Default
+                };
+                if (one == Mail.Notify.Default) return null;
+                asked |= one;
+            }
+            return asked.HasFlag(Mail.Notify.Never) && asked != Mail.Notify.Never ? null : asked;
         }
 
         private async Task<bool> DataAsync(CancellationToken ct)
@@ -425,6 +460,7 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                     }
                     if (_user is not null && !MayClaim(raw)) refusal = "550 5.7.1 The From address is not yours";
                     else if (_user is not null) raw = OnBehalf(raw);
+                    Mail.DeliveryRequest.Wanted = _notify.Count > 0 ? _notify : null;
                     if (refusal is null) server.Delivery.Route(_sender!, _recipients, _user is null ? raw : server.Delivery.Sign(_user, raw), _user, junk);
                     else
                         foreach (var recipient in _recipients)
@@ -433,6 +469,8 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                     server.Log.Log(refusal is null ? LogLevel.Debug : LogLevel.Information,
                         "SMTP message from <{Sender}> for {Count} recipient(s) from {Address}: {Result}",
                         _sender, _recipients.Count, _remote, refusal ?? "accepted");
+                    // "Accepted" means the standby has it too; otherwise the sender keeps it and tries again.
+                    if (refusal is null && !await server.Replica.CommittedAsync()) refusal = "451 4.3.0 The message could not be stored safely, try again later";
                     await ReplyAsync(refusal ?? "250 2.0.0 Message accepted", ct);
                 }
                 catch (Mail.VirusFoundException ex)
@@ -443,6 +481,10 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
                 {
                     await ReplyAsync(ex.TooLarge ? "552 5.3.4 Message too large to be checked for viruses"
                         : "451 4.7.1 The virus scanner is not available, try again later", ct);
+                }
+                catch (Replication.StandbyUnavailableException)
+                {
+                    await ReplyAsync("451 4.3.0 Not taking mail at the moment, try again later", ct);
                 }
                 catch (Mail.SendLimitException)
                 {
@@ -521,6 +563,7 @@ public sealed class SmtpServer(ServerOptions options, MailStore store, Delivery 
     private SmtpServer For(string address) => sites.ForAddress(address).Get<SmtpServer>();
     private Gatekeeper Gatekeeper => gatekeeper;
     private Delivery Delivery => delivery;
+    private Replication.Replicator Replica => replica;
     private Authenticator Auth => auth;
     private CertificateProvider Certificates => certificates;
     private ILogger Log => log;

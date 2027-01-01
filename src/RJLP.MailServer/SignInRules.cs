@@ -12,33 +12,49 @@ public sealed class SignInRules
 {
     private readonly List<IPNetwork> _networks = [];
     private readonly HashSet<string> _countries = new(StringComparer.OrdinalIgnoreCase);
-    private readonly CountryList? _list;
+    private readonly HashSet<string> _blocked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string _file = "";
 
     /// <summary>Why the settings cannot be used, or null.</summary>
     public string? Problem { get; }
 
     /// <summary>True if anything is limited at all.</summary>
-    public bool Limits => _networks.Count > 0 || _countries.Count > 0;
+    public bool Limits => _networks.Count > 0 || _countries.Count > 0 || _blocked.Count > 0;
 
-    /// <summary>Reads one area's limits.</summary>
-    public SignInRules(IEnumerable<string> networks, IEnumerable<string> countries, string countryFile)
+    /// <summary>
+    /// Reads one area's limits. Allowed countries are a whitelist: nobody else gets in. Blocked countries are
+    /// refused and everyone else gets in; a country in both lists is refused.
+    /// </summary>
+    public SignInRules(IEnumerable<string> networks, IEnumerable<string> countries, string countryFile, IEnumerable<string>? blocked = null)
     {
         foreach (var text in networks.Where(t => t.Trim().Length > 0))
         {
             if (Parse(text.Trim()) is { } network) _networks.Add(network);
             else Problem = $"Not a network or address: {text}";
         }
-        foreach (var code in countries.Select(c => c.Trim()).Where(c => c.Length > 0))
-        {
-            if (code.Length == 2 && code.All(char.IsAsciiLetter)) _countries.Add(code.ToUpperInvariant());
-            else Problem = $"Countries are two-letter codes such as US or GB, not {code}.";
-        }
-        if (_countries.Count == 0) return;
-        try { _list = CountryList.Load(countryFile); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
+        foreach (var (codes, into) in new[] { (countries, _countries), (blocked ?? [], _blocked) })
+            foreach (var code in codes.Select(c => c.Trim()).Where(c => c.Length > 0))
+            {
+                if (code.Length == 2 && code.All(char.IsAsciiLetter)) into.Add(code.ToUpperInvariant());
+                else Problem = $"Countries are two-letter codes such as US or GB, not {code}.";
+            }
+        if (_countries.Count == 0 && _blocked.Count == 0) return;
+        _file = countryFile;
+        try { CountryList.Load(countryFile); }
+        catch (Exception ex) when (Unreadable(ex))
         {
             Problem = $"The list of countries by address could not be read: {ex.Message}";
         }
+    }
+
+    private static bool Unreadable(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or MaxMind.Db.InvalidDatabaseException;
+
+    // Asked each time, so that a newly downloaded database is used without a restart.
+    private string? CountryOf(IPAddress address)
+    {
+        try { return CountryList.Load(_file).Country(address); }
+        catch (Exception ex) when (Unreadable(ex)) { return null; }
     }
 
     private static IPNetwork? Parse(string text)
@@ -59,15 +75,25 @@ public sealed class SignInRules
                b.Length == 4 && (b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and < 32 || b[0] == 169 && b[1] == 254);
     }
 
+    /// <summary>The listed country a public address is in, or null. Private and unknown addresses are in none.</summary>
+    public string? ListedCountry(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        return _countries.Count > 0 && !IPAddress.IsLoopback(address) && !Private(address) &&
+               CountryOf(address) is { } code && _countries.Contains(code) ? code : null;
+    }
+
     /// <summary>May this address sign in? An address in a listed network may, whatever its country.</summary>
     public bool Allows(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         if (!Limits || IPAddress.IsLoopback(address)) return true;
         if (_networks.Any(n => n.Contains(address))) return true;
-        if (_countries.Count == 0) return false;
+        // An address whose country is unknown is not blocked; only a whitelist refuses it.
+        if (_blocked.Count > 0 && !Private(address) && CountryOf(address) is { } from && _blocked.Contains(from)) return false;
+        if (_countries.Count == 0) return _networks.Count == 0;
         // A private address has no country; it is someone on the local network.
-        return Private(address) && _networks.Count == 0 || _list?.Country(address) is { } code && _countries.Contains(code);
+        return Private(address) && _networks.Count == 0 || CountryOf(address) is { } code && _countries.Contains(code);
     }
 
     private sealed class CountryList
@@ -75,6 +101,7 @@ public sealed class SignInRules
         private static readonly Lock Gate = new();
         private static (string File, DateTime Changed, CountryList List)? _last;
         private (UInt128 From, UInt128 To, string Code)[] _ranges = [];
+        private MaxMind.Db.Reader? _maxMind;
 
         public static CountryList Load(string file)
         {
@@ -83,6 +110,13 @@ public sealed class SignInRules
             lock (Gate)
             {
                 if (_last is { } cached && cached.File == file && cached.Changed == changed) return cached.List;
+                // MaxMind's own format, such as GeoLite2 Country; otherwise lines of text.
+                if (file.EndsWith(".mmdb", StringComparison.OrdinalIgnoreCase))
+                {
+                    var database = new CountryList { _maxMind = new MaxMind.Db.Reader(file, MaxMind.Db.FileAccessMode.Memory) };
+                    _last = (file, changed, database);
+                    return database;
+                }
                 var ranges = new List<(UInt128, UInt128, string)>();
                 foreach (var line in File.ReadLines(file))
                 {
@@ -106,6 +140,14 @@ public sealed class SignInRules
 
         public string? Country(IPAddress address)
         {
+            if (_maxMind is not null)
+            {
+                var found = _maxMind.Find<Dictionary<string, object>>(address);
+                foreach (var key in new[] { "country", "registered_country" })
+                    if (found?.GetValueOrDefault(key) is Dictionary<string, object> country &&
+                        country.GetValueOrDefault("iso_code") is string code) return code;
+                return null;
+            }
             var value = Number(address);
             var (low, high) = (0, _ranges.Length - 1);
             while (low <= high)

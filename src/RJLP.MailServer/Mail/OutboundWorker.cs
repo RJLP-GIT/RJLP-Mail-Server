@@ -11,10 +11,11 @@ namespace RJLP.MailServer.Mail;
 
 /// <summary>Delivers queued mail, through a smart host or directly to the recipient's MX, with retry.</summary>
 public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOptions options, ArcSealing arc, DnsLookup dns,
-    TlsReporting reports, ILogger<OutboundWorker> log) : BackgroundService
+    TlsReporting reports, Replication.Replicator replica, ILogger<OutboundWorker> log) : BackgroundService
 {
     private DateTime _reported;
     private static readonly TimeSpan GiveUpAfter = TimeSpan.FromDays(3);
+    private static readonly TimeSpan WarnAfter = TimeSpan.FromHours(4);
 
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -23,7 +24,9 @@ public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOpt
         {
             try
             {
-                foreach (var item in store.DueQueue(20)) await ProcessAsync(item, stoppingToken);
+                // Nothing goes out while a standby might be taking over, or has: it would go out twice.
+                if (replica.CanAccept)
+                    foreach (var item in store.DueQueue(20)) await ProcessAsync(item, stoppingToken);
                 if (DateTime.UtcNow - _reported > TimeSpan.FromHours(1))
                 {
                     _reported = DateTime.UtcNow;
@@ -56,8 +59,11 @@ public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOpt
             if (item.Sender.Length > 0 && delivery.IsLocalDomain(Delivery.DomainOf(item.Sender)) &&
                 (message.Headers.Contains("List-Id") || message.Headers.Contains("X-Loop")))
                 await arc.SealAsync(message, Delivery.DomainOf(item.Sender), ct);
-            await SendAsync(message, item.Sender, item.Recipient, ct);
+            var confirms = await SendAsync(message, item, ct);
             store.Dequeue(item.Id);
+            // Asked to be told of arrival, and the next server will not do it: say how far it got.
+            if (item.Asked.HasFlag(Notify.Success) && !confirms)
+                delivery.Report(item.Sender, item.Recipient, ReportAction.Relayed, "2.0.0", "", item.Raw, outside: true);
             log.LogInformation("Sent mail from <{Sender}> to <{Recipient}>", item.Sender, item.Recipient);
             store.Trace(item.Sender, item.Recipient, Delivery.Describe(item.Raw), "sent", "accepted by the receiving server", "outgoing");
         }
@@ -68,12 +74,21 @@ public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOpt
             if (permanent || expired)
             {
                 store.Dequeue(item.Id);
-                delivery.Bounce(item.Sender, item.Recipient, ex.Message, item.Raw);
+                delivery.Bounce(item.Sender, item.Recipient, ex.Message, item.Raw,
+                    permanent ? (ex as SmtpCommandException)?.StatusCode is SmtpStatusCode.MailboxUnavailable ? "5.1.1" : "5.0.0" : "4.4.7",
+                    item.Asked);
             }
             else
             {
                 var delay = TimeSpan.FromMinutes(Math.Min(240, 5 * Math.Pow(2, item.Attempts)));
                 store.Reschedule(item.Id, delay, ex.Message);
+                // After some hours of trying, the sender hears once that it has not gone yet.
+                if (!item.Warned && DateTime.UtcNow - new DateTime(item.CreatedTicks, DateTimeKind.Utc) > WarnAfter &&
+                    DeliveryRequest.Delays(item.Asked))
+                {
+                    delivery.Report(item.Sender, item.Recipient, ReportAction.Delayed, "4.4.7", ex.Message, item.Raw, outside: false);
+                    store.MarkQueueWarned(item.Id);
+                }
                 log.LogWarning("Delivery to <{Recipient}> deferred: {Error}", item.Recipient, ex.Message);
                 store.Trace(item.Sender, item.Recipient, Delivery.Describe(item.Raw), "deferred", ex.Message, "outgoing");
             }
@@ -93,8 +108,10 @@ public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOpt
         signer.Sign(message, [HeaderId.From, HeaderId.To, HeaderId.Subject, HeaderId.Date, HeaderId.MessageId]);
     }
 
-    private async Task SendAsync(MimeMessage message, string sender, string recipient, CancellationToken ct)
+    // True if the server that took the message will itself confirm delivery when asked to.
+    private async Task<bool> SendAsync(MimeMessage message, QueueItem item, CancellationToken ct)
     {
+        var (sender, recipient) = (item.Sender, item.Recipient);
         var from = sender.Length == 0 ? new MailboxAddress("", "") : MailboxAddress.Parse(sender);
         var to = new[] { MailboxAddress.Parse(recipient) };
         var o = options.Outbound;
@@ -106,9 +123,10 @@ public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOpt
                 : o.SmartHostUser.Length > 0 ? SecureSocketOptions.StartTls : SecureSocketOptions.StartTlsWhenAvailable;
             await client.ConnectAsync(o.SmartHost, o.SmartHostPort, security, ct);
             if (o.SmartHostUser.Length > 0) await client.AuthenticateAsync(o.SmartHostUser, o.SmartHostPassword, ct);
-            await client.SendAsync(message, from, to, ct);
+            var confirming = client.Capabilities.Contains(SmtpCapability.Dsn);
+            await client.SendAsync(Request(message, from, to, item.Asked), ct);
             await client.DisconnectAsync(true, ct);
-            return;
+            return confirming;
         }
 
         var domain = Delivery.DomainOf(recipient);
@@ -152,9 +170,10 @@ public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOpt
                 }
                 await client.ConnectAsync(host, 25, tlsa is null ? SecureSocketOptions.StartTlsWhenAvailable : SecureSocketOptions.StartTls, ct);
                 if (counted) reports.Record(domain, host, tlsa, client.IsSecure ? "" : "starttls-not-supported");
-                await client.SendAsync(message, from, to, ct);
+                var confirms = client.Capabilities.Contains(SmtpCapability.Dsn);
+                await client.SendAsync(Request(message, from, to, item.Asked), ct);
                 await client.DisconnectAsync(true, ct);
-                return;
+                return confirms;
             }
             catch (Exception ex) when (ex is not OperationCanceledException &&
                                        ex is not SmtpCommandException { StatusCode: >= (SmtpStatusCode)500 })
@@ -166,6 +185,19 @@ public sealed class OutboundWorker(MailStore store, Delivery delivery, ServerOpt
             }
         }
         throw last!;
+    }
+
+    // Passes on what the sender asked to be told, which only servers that understand it receive.
+    private static SmtpSendRequest Request(MimeMessage message, MailboxAddress from, MailboxAddress[] to, Notify asked)
+    {
+        var request = new SmtpSendRequest(message, from, to);
+        if (asked == Notify.Default) return request;
+        DeliveryStatusNotification wanted = default;
+        if (asked.HasFlag(Notify.Success)) wanted |= DeliveryStatusNotification.Success;
+        if (asked.HasFlag(Notify.Failure)) wanted |= DeliveryStatusNotification.Failure;
+        if (asked.HasFlag(Notify.Delay)) wanted |= DeliveryStatusNotification.Delay;
+        request.DeliveryStatusNotifications = asked.HasFlag(Notify.Never) ? DeliveryStatusNotification.Never : wanted;
+        return request;
     }
 
     private sealed class PermanentDeliveryException(string message) : Exception(message);

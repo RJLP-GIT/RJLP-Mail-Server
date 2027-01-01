@@ -21,6 +21,10 @@ public sealed class ServerOptions
     /// <summary>For an additional site, the server's own settings, which say where keys are kept.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public ServerOptions? KeyOptions { get; set; }
+    /// <summary>The country database in use: the file named in the settings, or else the downloaded one.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CountryDatabase => Security.CountryFile.Length > 0 ? Security.CountryFile
+        : GeoIpService.DatabaseFile((KeyOptions ?? this).DataDirectory);
     /// <summary>Largest message accepted or sent.</summary>
     public int MaxMessageBytes { get; set; } = 25 * 1024 * 1024;
 
@@ -135,6 +139,19 @@ public sealed class LoggingOptions
     public string Level { get; set; } = "Information";
     /// <summary>Days of daily log files kept in the data directory's logs folder. 0 writes no files.</summary>
     public int KeepDays { get; set; } = 14;
+    /// <summary>Where else the log is sent.</summary>
+    public SyslogOptions Syslog { get; set; } = new();
+}
+
+/// <summary>A syslog collector the log is also sent to.</summary>
+public sealed class SyslogOptions
+{
+    /// <summary>Its name or address; empty to send nothing.</summary>
+    public string Host { get; set; } = "";
+    /// <summary>Its port: usually 514, or 6514 with TLS.</summary>
+    public int Port { get; set; } = 514;
+    /// <summary>udp, tcp or tls.</summary>
+    public string Transport { get; set; } = "udp";
 }
 
 /// <summary>Automatic certificates from Let's Encrypt, or another ACME (RFC 8555) authority.</summary>
@@ -251,14 +268,35 @@ public sealed class SecurityOptions
     public string SignInAlerts { get; set; } = "web";
     /// <summary>Networks the administration pages may be used from. With nothing here and no countries, anywhere.</summary>
     public List<string> AdminNetworks { get; set; } = [];
-    /// <summary>Two-letter country codes the administration pages may be used from.</summary>
+    /// <summary>
+    /// Addresses of load balancers that say who is connecting with the PROXY protocol. Every connection from them,
+    /// on every port, must start with its header.
+    /// </summary>
+    public List<string> TrustedProxies { get; set; } = [];
+    /// <summary>A whitelist: if any are named, the administration pages may be used from these countries only.</summary>
     public List<string> AdminCountries { get; set; } = [];
+    /// <summary>Countries the administration pages are refused to.</summary>
+    public List<string> AdminBlockedCountries { get; set; } = [];
     /// <summary>Networks webmail may be used from. With nothing here and no countries, anywhere.</summary>
     public List<string> WebmailNetworks { get; set; } = [];
-    /// <summary>Two-letter country codes webmail may be used from.</summary>
+    /// <summary>A whitelist: if any are named, webmail may be used from these countries only.</summary>
     public List<string> WebmailCountries { get; set; } = [];
+    /// <summary>Countries webmail and password reset are refused to.</summary>
+    public List<string> WebmailBlockedCountries { get; set; } = [];
     /// <summary>A list of countries by address: lines of "first,last,code". Needed for the country limits.</summary>
     public string CountryFile { get; set; } = "";
+    /// <summary>The longest an administrator may choose to stay signed in, in minutes: one of the choices offered.</summary>
+    public int MaxStayAdminMinutes { get; set; } = 43200;
+    /// <summary>The same for webmail.</summary>
+    public int MaxStayWebmailMinutes { get; set; } = 43200;
+    /// <summary>A whitelist: if any are named, phones and mail programs may sign in from these countries only.</summary>
+    public List<string> MailCountries { get; set; } = [];
+    /// <summary>Countries phones and mail programs may not sign in from.</summary>
+    public List<string> MailBlockedCountries { get; set; } = [];
+    /// <summary>The account with MaxMind whose free GeoLite2 Country database is downloaded.</summary>
+    public string MaxMindAccountId { get; set; } = "";
+    /// <summary>Its licence key.</summary>
+    public string MaxMindLicenseKey { get; set; } = "";
 }
 
 /// <summary>The server certificate.</summary>
@@ -288,6 +326,10 @@ public sealed class ImapOptions
     public int Port { get; set; } = 143;
     /// <summary>Port with TLS from the start; normally 993.</summary>
     public int TlsPort { get; set; } = 993;
+    /// <summary>POP3 port with STLS; normally 110. Off unless set.</summary>
+    public int Pop3Port { get; set; }
+    /// <summary>POP3 port with TLS from the start; normally 995. Off unless set.</summary>
+    public int Pop3TlsPort { get; set; }
     /// <summary>Accept passwords without TLS (testing only).</summary>
     public bool AllowInsecureAuth { get; set; }
     /// <summary>Simultaneous connections accepted.</summary>
@@ -322,6 +364,8 @@ public sealed class FilteringOptions
 {
     /// <summary>Unpack Outlook's winmail.dat into ordinary attachments as mail is delivered.</summary>
     public bool UnpackWinmail { get; set; } = true;
+    /// <summary>Two-letter country codes: mail from a server in one of them is filed in Junk Email, never refused.</summary>
+    public List<string> JunkCountries { get; set; } = [];
     /// <summary>SPF, DKIM and DMARC checks on mail from other servers.</summary>
     public SenderCheckMode SenderChecks { get; set; } = SenderCheckMode.Mark;
     /// <summary>Address of a Spam Scanner HTTP server, such as http://127.0.0.1:7832. Empty turns it off.</summary>

@@ -10,8 +10,10 @@
 import { mailView, openMessage } from './mailbox.js';
 import { pimView, openItem } from './pim.js';
 import { personalView } from './personal.js';
-import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, zoneSelect, timeZonePanel, profileFields, logoImage, headerLogo } from './ui.js';
+import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, zoneSelect, timeZonePanel, profileFields, logoImage, headerLogo, staySelect, stayChoices } from './ui.js';
 import { modulesArea } from './modules.js';
+import { vulnerabilityPage } from './security-updates.js';
+import { haPage } from './ha.js';
 import { upgradePage } from './upgrade.js';
 import { migrationPage } from './migration.js';
 import { restoreMail } from './restore.js';
@@ -48,8 +50,8 @@ const areas = [['Home', 'home', ['dashboard']],
   ['People', 'contacts', ['users', 'lockouts', 'groups', 'migrate']],
   ['Access', 'key', ['sites', 'admins', 'roles', 'tokens', 'account']],
   ['Mail flow', 'mail', ['queue', 'trace', 'blocked', 'dns', 'reports']],
-  ['Settings', 'settings', ['settings', 'network', 'delivery', 'security', 'signin', 'modules', 'certificate', 'customization']],
-  ['Server', 'server', ['connection', 'clock', 'backups', 'alerts', 'logs', 'updates']]];
+  ['Settings', 'settings', ['settings', 'network', 'delivery', 'security', 'geo', 'signin', 'modules', 'certificate', 'customization']],
+  ['Server', 'server', ['connection', 'clock', 'backups', 'alerts', 'logs', 'updates', 'cve', 'ha']]];
 const lastIn = {};        // the page last open in each area
 const extra = () => ({ api, act, go, show });
 // Address fragment -> [title, render, drawing, what it is for, who may open it]. Who is "full" for full
@@ -74,6 +76,7 @@ const pages = {
   network: ['Network and ports', () => settings('network'), 'network', 'HTTPS, SMTP, IMAP and Outlook', ['server']],
   delivery: ['Mail delivery', () => settings('delivery'), 'send', 'Relay, filtering and retention', ['server']],
   security: ['Security', () => settings('security'), 'lock', 'Devices, lockout, passwords and limits', ['server']],
+  geo: ['Country filtering', () => settings('geo'), 'globe', 'Limit sign-ins and junk mail by country', ['server']],
   signin: ['Sign-in services', () => settings('signin'), 'key', 'Single sign-on, directory and webmail', ['server']],
   modules: ['Modules', () => settings('modules'), 'puzzle', 'Virus and spam scanning', ['server']],
   certificate: ['Certificate', certificate, 'certificate', "Let's Encrypt and your own", ['server']],
@@ -83,14 +86,16 @@ const pages = {
   backups: ['Backups', backups, 'archive', 'Back up and restore', ['backups']],
   alerts: ['Alerts', alertsPage, 'bell', 'Warnings by email', ['monitoring']],
   logs: ['Logs', logs, 'log', 'What the server has been doing', ['monitoring']],
-  updates: ['Updates', () => upgradePage(api, act, () => show('updates')), 'update', 'Install a newer version', 'full']
+  updates: ['Updates', () => upgradePage(api, act, () => show('updates')), 'update', 'Install a newer version', 'full'],
+  cve: ['Vulnerabilities', () => vulnerabilityPage(api, act, () => show('cve'), go), 'shield', 'Known security faults and patching', 'full'],
+  ha: ['High availability', () => haPage(api, act, () => show('ha')), 'network', 'A standby server that can take over', 'full']
 };
 function allowed(key) {
   const needs = pages[key][4];
   if (role === 'sitekeeper') return keeperPages.includes(key);
   if (key === 'sites') return superAdmin && !site;
   // These are about the whole server, or your own sign-in, and belong to the first site.
-  if (site && (key === 'updates' || key === 'modules' || superAdmin && (key === 'account' || key === 'tokens'))) return false;
+  if (site && (key === 'updates' || key === 'ha' || key === 'modules' || key === 'cve' || superAdmin && (key === 'account' || key === 'tokens'))) return false;
   // Whoever has the mail flow pages lifts lockouts there.
   if (key === 'lockouts' && can('mailflow')) return false;
   return !needs || (needs === 'full' ? full() : can(...needs));
@@ -156,6 +161,7 @@ const scrolls = (key, node) => { node.dataset.scroll = key; return node; };
 async function start() {
   const session = await (await fetch('/api/session')).json();
   document.body.classList.toggle('signed-out', !session.name);
+  exposureWarning(session.exposed);
   signedIn = session.name;
   role = session.role ?? 'full';
   permissions = session.permissions ?? [];
@@ -180,10 +186,12 @@ async function start() {
   const otp = input('', { autocomplete: 'one-time-code', inputMode: 'numeric' });
   const otpField = field('Authenticator code', otp, 'Six digits from your app, or one of your recovery codes.');
   otpField.hidden = true;
+  const stay = staySelect(session.maxStay);
   const submit = async () => {
     try {
       say('');
-      await api('POST', setup ? '/setup' : '/login', { name: name.value, password: secret.value, token: code.value, code: otp.value });
+      await api('POST', setup ? '/setup' : '/login', { name: name.value, password: secret.value, token: code.value, code: otp.value,
+        stay: Number(stay.value) });
       await start();
     } catch (error) {
       if (error.data?.totpRequired) { otpField.hidden = false; otp.required = true; otp.focus(); }
@@ -194,9 +202,21 @@ async function start() {
     logoImage(brand.logo, 'logo-preview'), brand.company && h('p', { class: 'muted' }, brand.company),
     form(submit, setup ? 'Create account' : 'Sign in',
       setup && field('Setup code', code, 'Found in admin-setup-token.txt in the server\'s data directory.'),
-      field('Name', name), field('Password', secret, setup && 'At least 8 characters.'), otpField),
-    !setup && h('div', { class: 'actions' }, passkeyButton(api, start),
-      session.sso && h('a', { class: 'button', href: '/api/oidc/start' }, session.sso))));
+      field('Name', name), field('Password', secret, setup && 'At least 8 characters.'), otpField,
+      field('Stay logged in for:', stay)),
+    !setup && h('div', { class: 'actions' }, passkeyButton(api, start, () => `?stay=${stay.value}`),
+      session.sso && h('a', { class: 'button', href: '/api/oidc/start',
+        onclick: e => { e.currentTarget.href = `/api/oidc/start?stay=${stay.value}`; } }, session.sso))));
+}
+
+// Stays until a full administrator dismisses it; who did is shown on the health page.
+function exposureWarning(endpoint) {
+  const box = document.getElementById('exposed');
+  box.hidden = !endpoint;
+  box.replaceChildren(...!endpoint ? [] : [
+    h('span', null, `Warning: this administration interface is accessible from outside this computer (${endpoint}). ` +
+      'Limit who may use it under Settings, Security or Country filtering, and use two-factor sign-in.'),
+    button('Dismiss', () => act(async () => { await api('POST', '/admin/exposure/acknowledge'); exposureWarning(null); }, '', false), 'primary')]);
 }
 
 function frame() {
@@ -260,7 +280,7 @@ function computer(s) {
 // ---- mailboxes ----
 
 // Each protocol has a bit; a set bit switches it off.
-const protocolNames = [[1, 'ActiveSync (phones)'], [2, 'IMAP'], [4, 'Webmail'], [8, 'Sending through SMTP'], [16, 'CalDAV and CardDAV']];
+const protocolNames = [[1, 'ActiveSync (phones)'], [2, 'IMAP'], [32, 'POP3'], [4, 'Webmail'], [8, 'Sending through SMTP'], [16, 'CalDAV and CardDAV']];
 let userFilter = '', userStatus = 'all';
 
 const change = (user, values) => api('PUT', `/users/${user.id}`,
@@ -782,7 +802,8 @@ const settingIndex = [
   ['Journaling and winmail.dat', 'delivery'], ['Disclaimer', 'delivery'], ['Large files as links', 'delivery'], ['Send a test message', 'delivery'],
   ['Time server', 'settings'], ['Clock and time zone', 'clock'], ['Default time zone for mailboxes', 'clock'],
   ['Lockout and failed sign-ins', 'security'], ['Device provisioning and screen lock', 'security'], ['Password rules', 'security'],
-  ['Allowed networks and countries', 'security'], ['Sending limits', 'security'],
+  ['Allowed networks', 'security'], ['Sending limits', 'security'],
+  ['Sign-in restrictions by country', 'geo'], ['Incoming mail by country', 'geo'], ['Country database (GeoIP, MaxMind)', 'geo'],
   ['Active Directory or LDAP', 'signin'], ['Single sign-on (OpenID Connect)', 'signin'], ['Webmail', 'signin'], ['ActiveSync 16', 'signin'],
   ['ClamAV virus scanning', 'modules'], ['Spam Scanner spam filtering', 'modules']
 ];
@@ -896,6 +917,23 @@ function customization() {
 
 // Settings: edits a copy of the configuration file and sends the whole object back. Every setting is on the form
 // whichever page is open, so saving one page leaves the rest as they were.
+// When the country database is from, with fetching it now.
+function geoipBox() {
+  const text = h('p', { class: 'muted' }, 'Looking…');
+  const show = s => {
+    text.className = s.error ? 'warning-text' : 'muted';
+    text.textContent = (s.present ? `Database of ${new Date(s.built).toLocaleDateString()}.` : 'No database yet.') +
+      (s.error ? ` Last attempt failed: ${s.error}` : s.configured ? '' : ' Save an account ID and licence key first.');
+  };
+  api('GET', '/geoip').then(show, error => { text.textContent = error.message; });
+  return h('div', null, text, h('div', { class: 'actions' }, button('Download now', async e => {
+    e.target.disabled = true;
+    text.textContent = 'Downloading…';
+    try { show(await api('POST', '/geoip/update')); } catch (error) { say(error.message, true); }
+    e.target.disabled = false;
+  })), h('p', { class: 'muted' }, 'This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com.'));
+}
+
 async function settings(category) {
   const data = await api('GET', '/settings');
   const s = data.settings;
@@ -913,7 +951,7 @@ async function settings(category) {
       kind === 'decimal' || typeof target[key] === 'number' ? { type: 'number', min: 0, required: true, step: kind === 'decimal' ? 'any' : 1 } : {});
     // These decide who gets in, what is copied elsewhere and where updates come from: full administrators only.
     if (!full() && (['oidc', 'ldap', 'compliance', 'updates', 'admin'].includes(section) ||
-        section === 'security' && ['adminNetworks', 'adminCountries', 'countryFile'].includes(key))) {
+        section === 'security' && ['adminNetworks', 'trustedProxies', 'adminCountries', 'adminBlockedCountries', 'countryFile'].includes(key))) {
       control.disabled = true;
       return kind === 'bool' ? check(label, control) : field(label, control, help);
     }
@@ -979,6 +1017,8 @@ async function settings(category) {
         setting('imap', 'address', 'Listen address'),
         setting('imap', 'port', 'IMAP port (STARTTLS)', 'Normally 143. 0 disables.'),
         setting('imap', 'tlsPort', 'IMAP over TLS port', 'Normally 993. 0 disables.'),
+        setting('imap', 'pop3Port', 'POP3 port (STLS)', 'Normally 110. 0 is off. POP3 collects the Inbox only; IMAP is better where the program offers it.'),
+        setting('imap', 'pop3TlsPort', 'POP3 over TLS port', 'Normally 995. 0 is off. Open it in the firewall too.'),
         setting('sieve', 'port', 'ManageSieve port (rules from mail programs)', 'Normally 4190. 0 is off. Open it in the firewall too.'),
         setting('imap', 'maxConnections', 'Most simultaneous connections'),
         setting('imap', 'allowInsecureAuth', 'Accept passwords without STARTTLS (unsafe)', null, 'bool')),
@@ -1028,18 +1068,46 @@ async function settings(category) {
       panel('Sign-in protection',
         setting('security', 'maxAuthFailures', 'Failed sign-ins before lockout'),
         setting('security', 'lockoutMinutes', 'Lockout length (minutes)'),
+        !site && setting('security', 'maxStayAdminMinutes', 'Longest "Stay logged in" for administrators', null, stayChoices),
+        !site && setting('security', 'maxStayWebmailMinutes', 'Longest "Stay logged in" for webmail', 'The installed webmail app stays signed in regardless.', stayChoices),
         setting('security', 'signInAlerts', 'Tell people about sign-ins from somewhere new', null,
           [['web', 'Webmail and administration'], ['all', 'Phones and mail programs too (phones change address often)'], ['off', 'Never']]),
         setting('security', 'passwordReset', 'Let people reset a forgotten password through a recovery email address', null, 'bool')),
       panel('Where web pages may be used from',
         setting('security', 'adminNetworks', 'Networks allowed to use these pages', 'One per line, such as 192.168.1.0/24. Empty allows any. This computer is always allowed.', 'list'),
         setting('security', 'webmailNetworks', 'Networks allowed to use webmail', 'Empty allows any. Phones and mail programs are not affected.', 'list'),
-        setting('security', 'adminCountries', 'Countries allowed to use these pages', 'Two-letter codes, such as US.', 'list'),
-        setting('security', 'webmailCountries', 'Countries allowed to use webmail', 'Two-letter codes.', 'list'),
-        setting('security', 'countryFile', 'Country list file', 'Needed for countries: a CSV of first address, last address, country, such as DB-IP Lite.')),
+        h('p', { class: 'muted' }, 'To limit by country instead, or as well, see ', h('button', { type: 'button', class: 'link', onclick: () => go('geo') }, 'Country filtering'), '.')),
+      panel('Load balancer',
+        setting('security', 'trustedProxies', 'Addresses of load balancers that send the PROXY protocol', 'One a line, such as 10.0.0.5. Every connection from them, on every port, must then start with it, so list only the balancer itself. Leave empty without one.', 'list')),
       panel('Sending limits',
         setting('security', 'sendLimitPerHour', 'Most recipients one mailbox may send to in an hour', '0 means no limit.'),
         setting('security', 'sendLimitPerDay', 'Most recipients in a day', '0 means no limit. A mailbox can have its own, on its Sign-in and access tab.'))],
+    geo: [
+      panel('How sign-in restrictions work',
+        h('p', null, h('strong', null, 'Allowed countries are a whitelist: '), 'once you name one, every country not on the list is refused.'),
+        h('p', null, h('strong', null, 'Blocked countries '), 'refuse only the ones named. Most people need one list or the other; a country on both is refused.'),
+        h('p', { class: 'muted' }, 'Use two-letter codes such as US, one a line. This computer and addresses in your listed networks are always allowed. Nothing here affects mail arriving from other servers.')),
+      panel('Sign-in: administration pages',
+        h('p', { class: 'muted' }, 'Who may open these pages.'),
+        setting('security', 'adminCountries', 'Allowed countries (whitelist only)', 'Only these countries can sign in; every other country is refused. Empty turns the whitelist off.', 'list'),
+        setting('security', 'adminBlockedCountries', 'Blocked countries', 'These countries are refused; every other country can sign in. Empty blocks nothing.', 'list')),
+      panel('Sign-in: webmail and password reset',
+        h('p', { class: 'muted' }, 'Who may open webmail and reset a password.'),
+        setting('security', 'webmailCountries', 'Allowed countries (whitelist only)', 'Only these countries can sign in; every other country is refused. Empty turns the whitelist off.', 'list'),
+        setting('security', 'webmailBlockedCountries', 'Blocked countries', 'These countries are refused; every other country can sign in. Empty blocks nothing.', 'list')),
+      panel('Sign-in: phones and mail programs',
+        h('p', { class: 'muted' }, 'ActiveSync, Outlook, IMAP, POP3, SMTP sending, calendars and contacts.'),
+        setting('security', 'mailCountries', 'Allowed countries (whitelist only)', 'Only these countries can sign in; every other country is refused. Empty turns the whitelist off.', 'list'),
+        setting('security', 'mailBlockedCountries', 'Blocked countries', 'These countries are refused; every other country can sign in. Empty blocks nothing.', 'list')),
+      panel('Incoming mail',
+        h('p', { class: 'muted' }, 'What happens to mail from other servers, by the country the sending server is in. This never stops anyone signing in.'),
+        setting('filtering', 'junkCountries', 'Countries whose mail goes to Junk Email', 'Two-letter codes. Nothing is refused. Senders listed as never spam are left alone.', 'list')),
+      panel('Country database',
+        h('p', { class: 'muted' }, 'Both kinds of filtering look addresses up here.' + (site ? '' : ' For MaxMind\'s free GeoLite2 database, create an account at maxmind.com, make a licence key there, enter both and save. The server then downloads it and keeps it up to date.')),
+        !site && full() && setting('security', 'maxMindAccountId', 'MaxMind account ID'),
+        !site && full() && setting('security', 'maxMindLicenseKey', 'MaxMind licence key', data.hasMaxMindKey ? 'Stored. Leave empty to keep it.' : null, 'secret'),
+        !site && full() && geoipBox(),
+        setting('security', 'countryFile', 'Country database file', 'Leave empty to use the MaxMind database. Or name a .mmdb file, or a CSV of first address, last address, country.'))],
     signin: [
       panel('Single sign-on (OpenID Connect)',
         setting('oidc', 'enabled', 'Single sign-on with OpenID Connect', 'Register this address with your provider: https://your-server/mail/api/oidc/callback (and, for administrators, the administration address followed by /api/oidc/callback). The provider then decides how people sign in, including any second factor.', 'bool'),
@@ -1105,7 +1173,7 @@ async function settings(category) {
   return [
     data.restartRequired && panel(null, h('p', { class: 'warning-text' }, 'Saved settings are waiting for a restart.'),
       button('Restart now', restart, 'primary')),
-    !full() && ['settings', 'network', 'delivery', 'signin', 'security'].includes(category) &&
+    !full() && ['settings', 'network', 'delivery', 'signin', 'security', 'geo'].includes(category) &&
       h('p', { class: 'muted' }, 'Greyed out settings can be changed by a full administrator only.'),
     whole, after,
     h('p', { class: 'muted' }, `Settings file: ${data.file}. Saving rewrites it without comments and keeps a .bak copy. `,
@@ -1404,6 +1472,12 @@ const logKinds = [['', 'Everything'], ['mailbox', 'Mailbox actions'], ['system',
 async function logs() {
   const query = () => new URLSearchParams(logFilter).toString();
   const first = await api('GET', `/logs?${query()}`);
+  // Only a full administrator may see or change where else the log goes.
+  const forward = await api('GET', '/logs/forward').catch(() => null);
+  const host = input(forward?.host ?? '', { placeholder: 'leave empty to send nothing' });
+  const port = input(forward?.port ?? 514, { type: 'number', min: 1, max: 65535 });
+  const transport = select([['udp', 'UDP'], ['tcp', 'TCP'], ['tls', 'TLS (encrypted)']], forward?.transport ?? 'udp');
+  const saveForward = () => act(() => api('PUT', '/logs/forward', { host: host.value, port: Number(port.value), transport: transport.value }), 'Saved.');
   let entries = first.entries, latest = 0;
   const results = h('div');
   const draw = () => results.replaceChildren(h('p', { class: 'muted' }, `${entries.length} line(s), newest first.`),
@@ -1447,6 +1521,11 @@ async function logs() {
       field('Days to keep', keep, '0 writes no files.'), h('div', { class: 'actions' }, button('Save', saveKeep)),
       first.files.length > 0 && table(['File', 'Size'], first.files.map(f =>
         [h('a', { href: `/api/logs/files/${f.name}`, download: f.name }, f.name), size(f.size)]))),
+    forward && panel('Send to a log server', h('p', { class: 'muted' },
+      'Copies every recorded line to a syslog collector. Lines name mailboxes, so use TLS unless the network between is private.'),
+    field('Server', host), field('Port', port, 'Usually 514, or 6514 with TLS.'), field('Send over', transport),
+    forward.problem ? h('p', { class: 'warning-text' }, `Last problem: ${forward.problem}`) : '',
+    h('div', { class: 'actions' }, button('Save', saveForward))),
     tabs,
     panel('Recent activity', field('Show', level), field('Find', text), results)
   ] };

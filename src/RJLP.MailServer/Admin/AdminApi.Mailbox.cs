@@ -18,7 +18,7 @@ public sealed record MessageCategories(string[]? Categories);
 /// <summary>A message written in the web interface.</summary>
 public sealed record Compose(string? To, string? Cc, string? Subject, string? Text, long? ReplyTo, long? Forward = null,
     List<Upload>? Attachments = null, string? Html = null, string? Bcc = null, string? Importance = null,
-    long? Draft = null, List<int>? Remove = null, int? Delay = null, DateTimeOffset? SendAt = null, bool Receipt = false,
+    long? Draft = null, List<int>? Remove = null, int? Delay = null, DateTimeOffset? SendAt = null, bool Receipt = false, bool Delivered = false,
     string? From = null);
 /// <summary>Whether to send the read receipt that was asked for.</summary>
 public sealed record ReceiptAnswer(bool Send);
@@ -226,6 +226,7 @@ public static partial class AdminApi
             }
         message.Subject = compose.Subject ?? "";
         if (compose.Receipt) message.Headers.Add(HeaderId.DispositionNotificationTo, $"<{sender}>");
+        if (compose.Delivered) message.Headers.Add("Return-Receipt-To", $"<{sender}>");
         if (compose.Importance is "high" or "low")
             message.Importance = compose.Importance == "high" ? MessageImportance.High : MessageImportance.Low;
         message.MessageId = MimeKit.Utils.MimeUtils.GenerateMessageId(Delivery.DomainOf(sender));
@@ -432,6 +433,7 @@ public static partial class AdminApi
                 importance = mime.Importance == MessageImportance.High ? "high" : mime.Importance == MessageImportance.Low ? "low" : "",
                 replyTo = (mime.ReplyTo.Count > 0 ? mime.ReplyTo : mime.From).ToString(),
                 receiptRequested = ReadReceipt.Asked(mime) is not null,
+                deliveryRequested = mime.Headers.Contains("Return-Receipt-To"),
                 // Who is waiting to hear that this was read; only its owner is asked, and only once.
                 receipt = !http.Items.ContainsKey(ViewerItem) && !store.ReceiptAnswered(id, messageId) &&
                           ReadReceipt.Asked(mime) is { } asker && store.FindRecipient(asker.Address)?.Id != id &&

@@ -62,6 +62,17 @@ export const select = (options, value) => {
   if (value != null) node.value = value;
   return node;
 };
+// "Stay logged in for" on the sign-in pages. The browser remembers the last choice.
+export const stayChoices = [['30', '30 minutes without use'], ['60', '1 hour'], ['240', '4 hours'], ['480', '8 hours'], ['1440', '1 day'],
+  ['10080', '7 days'], ['20160', '14 days'], ['43200', '30 days']];
+// "max" is the longest the server allows, in minutes.
+export function staySelect(max = 43200) {
+  const choice = select(stayChoices.filter(([minutes]) => Number(minutes) <= max), '30');
+  try { choice.value = localStorage.getItem('stay') || '30'; } catch { /* storage is switched off */ }
+  if (!choice.value) choice.value = '30';
+  choice.onchange = () => { try { localStorage.setItem('stay', choice.value); } catch { /* as above */ } };
+  return choice;
+}
 export const panel = (title, ...children) => h('section', null, title && h('h2', null, title), ...children);
 export const table = (heads, rows) => h('table', null, h('thead', null, h('tr', null, heads.map(t => h('th', null, t)))),
   h('tbody', null, rows.map(cells => h('tr', null, cells.map(c => h('td', null, c))))));

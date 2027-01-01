@@ -15,7 +15,7 @@ export const passkeyButton = (api, then, query = '') => passkeysWork() && button
     say('');
     const { challenge } = await api('POST', '/passkey/challenge');
     const used = await navigator.credentials.get({ publicKey: { challenge: bytes(challenge), userVerification: 'required' } });
-    await api('POST', '/passkey/login' + query, { id: used.id, clientData: text(used.response.clientDataJSON),
+    await api('POST', '/passkey/login' + (typeof query === 'function' ? query() : query), { id: used.id, clientData: text(used.response.clientDataJSON),
       authenticatorData: text(used.response.authenticatorData), signature: text(used.response.signature) });
     await then();
   } catch (error) { say(explain(error), true); }

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using RJLP.MailServer.Mail;
@@ -86,8 +87,16 @@ internal static class PasswordResetSite
         // Each site decides for itself whether people may reset their own passwords.
         var group = app.MapGroup("");
         group.AddEndpointFilter(async (context, next) =>
-            context.HttpContext.RequestServices.GetRequiredService<ServerOptions>().Security.PasswordReset
-                ? await next(context) : Results.NotFound());
+        {
+            var http = context.HttpContext;
+            var options = http.RequestServices.GetRequiredService<ServerOptions>();
+            if (!options.Security.PasswordReset) return Results.NotFound();
+            // A way back into webmail, so it is limited to the same networks and countries.
+            var rules = new SignInRules(options.Security.WebmailNetworks, options.Security.WebmailCountries, options.CountryDatabase, options.Security.WebmailBlockedCountries);
+            return rules.Allows(http.Connection.RemoteIpAddress ?? IPAddress.None)
+                ? await next(context)
+                : Results.Text("This page cannot be used from where you are.", statusCode: 403);
+        });
         static IResult Form(HttpContext http, string body, int status = 200) => PublicPage.Show(http, "Reset your password", body, status);
         static async Task<IFormCollection?> Read(HttpContext http) =>
             http.Request.HasFormContentType && http.Request.ContentLength is <= 4096 ? await http.Request.ReadFormAsync(http.RequestAborted) : null;

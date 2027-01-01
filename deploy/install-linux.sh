@@ -422,6 +422,6 @@ Next:
   2. Open https://localhost:8443 (from another computer: ssh -L 8443:localhost:8443 you@server)
      Setup code (first install): sudo cat $data/admin-setup-token.txt
   3. In the web page, set the server name and domains, install a certificate and add mailboxes.
-  4. Open TCP ports 25, 443 and 587 in your firewall (143 and 993 for IMAP, 80 for Let's Encrypt).
+  4. Open TCP ports 25, 443 and 587 in your firewall (143 and 993 for IMAP, 110 and 995 for POP3 if you switch it on, 80 for Let's Encrypt).
      Keep 8443 closed.
 MSG

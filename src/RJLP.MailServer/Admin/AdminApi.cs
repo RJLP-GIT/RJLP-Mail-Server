@@ -11,11 +11,13 @@ using MimeKit;
 namespace RJLP.MailServer.Admin;
 
 /// <summary>Sign-in and first-time setup form. Token is the setup code.</summary>
-public sealed record Credentials(string? Name, string? Password, string? Token, string? Code);
+public sealed record Credentials(string? Name, string? Password, string? Token, string? Code, int? Stay = null);
 /// <summary>Change of the signed-in administrator's password.</summary>
 public sealed record PasswordChange(string? Current, string? Password);
 /// <summary>The least severe level the log should record.</summary>
 public sealed record LogLevelChange(string? Level, int? KeepDays = null);
+/// <summary>Where the log is also to be sent.</summary>
+public sealed record LogForwardChange(string? Host, int Port, string? Transport);
 /// <summary>A mailbox to create.</summary>
 public sealed record NewUser(string? Email, string? DisplayName, string? Password, int QuotaMb);
 /// <summary>Changes to a mailbox; an empty Password leaves it unchanged.</summary>
@@ -55,8 +57,8 @@ public static partial class AdminApi
         }
 
         var security = options.Security;
-        var adminRules = new SignInRules(security.AdminNetworks, security.AdminCountries, security.CountryFile);
-        var webmailRules = new SignInRules(security.WebmailNetworks, security.WebmailCountries, security.CountryFile);
+        var adminRules = new SignInRules(security.AdminNetworks, security.AdminCountries, options.CountryDatabase, security.AdminBlockedCountries);
+        var webmailRules = new SignInRules(security.WebmailNetworks, security.WebmailCountries, options.CountryDatabase, security.WebmailBlockedCountries);
         foreach (var problem in new[] { adminRules.Problem, webmailRules.Problem }.OfType<string>().Distinct())
             app.Logger.LogError("Sign-in restrictions: {Problem}", problem);
         static Task Refuse(HttpContext http)
@@ -64,6 +66,8 @@ public static partial class AdminApi
             http.Response.StatusCode = 403;
             return http.Response.WriteAsync("This page cannot be used from where you are.");
         }
+
+        FirewallRequest.Write(options, app.Logger);
 
         app.Use(async (HttpContext http, RequestDelegate next) =>
         {
@@ -102,6 +106,7 @@ public static partial class AdminApi
             if (!HttpMethods.IsGet(http.Request.Method) && !http.Request.Headers.ContainsKey(RequestHeader))
                 return Results.StatusCode(403);
             var path = http.Request.Path.Value;
+            if (TooFast(http, path!)) return Fail("Too many attempts. Wait a minute and try again.", 429);
             if (path is not ("/api/session" or "/api/login" or "/api/setup" or "/api/passkey/challenge" or "/api/passkey/login" or
                     "/api/oidc/start" or "/api/oidc/callback") &&
                 http.RequestServices.GetRequiredService<AdminSessions>().Find(http.Request.Cookies[Cookie]) is null)
@@ -136,11 +141,13 @@ public static partial class AdminApi
         MapReports(api);
         MapModules(api);
         MapUpgrade(api);
+        MapHighAvailability(api);
         MapMigration(api);
         MapExtras(api);
         MapSetup(api);
         MapOrganization(api);
         MapOutlookTrace(api);
+        MapExposure(api);
         MapWebmail(app, options);
     }
 
@@ -153,7 +160,19 @@ public static partial class AdminApi
         headers.XFrameOptions = "DENY";
         headers["Referrer-Policy"] = "no-referrer";
         headers.CacheControl = "no-store";
+        // Browsers that have been here over HTTPS are not to try without it.
+        if (http.Request.IsHttps) headers.StrictTransportSecurity = "max-age=31536000";
     }
+
+    private static readonly SignInThrottle Throttle = new(perMinute: 30);
+
+    // The calls that can be used to guess at a way in.
+    private static bool TooFast(HttpContext http, string path) => HttpMethods.IsPost(http.Request.Method) &&
+        (path.EndsWith("/login", StringComparison.Ordinal) || path.Contains("/setup", StringComparison.Ordinal) && !path.Contains("/users/") ||
+         path.EndsWith("/passkey/challenge", StringComparison.Ordinal)) && !Throttle.Allow(Remote(http));
+
+    private static TimeSpan? StayAsked(HttpContext http) =>
+        StaySignedIn.Length(int.TryParse(http.Request.Query["stay"], out var minutes) ? minutes : null);
 
     /// <summary>Turns expected failures into an error message for the page.</summary>
     private static async ValueTask<object?> Guarded(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -167,7 +186,7 @@ public static partial class AdminApi
     }
 
     // Only the files each interface needs; the webmail never serves the administration script.
-    private static readonly string[] AdminFiles = ["index.html", "app.js", "restore.js", "passkeys.js", "modules.js", "upgrade.js", "migration.js", "organization.js", "home.js", "access.js", "sites.js", "app.css", "ui.js", "mailbox.js", "pim.js", "personal.js", "compose.js", "calendar.js", "frame.js", "webmail.css", "themes.css"];
+    private static readonly string[] AdminFiles = ["index.html", "app.js", "restore.js", "passkeys.js", "modules.js", "security-updates.js", "upgrade.js", "ha.js", "migration.js", "organization.js", "home.js", "access.js", "sites.js", "app.css", "ui.js", "mailbox.js", "pim.js", "personal.js", "compose.js", "calendar.js", "frame.js", "webmail.css", "themes.css"];
     private static readonly string[] WebmailFiles = ["webmail.html", "webmail.js", "passkeys.js", "composer.js", "webmail.css", "themes.css", "app.css", "ui.js", "mailbox.js", "pim.js", "personal.js", "compose.js", "calendar.js", "frame.js",
         "manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png"];
 
@@ -224,11 +243,12 @@ public static partial class AdminApi
             .LogInformation("{Admin} from {Address}: {Action}", name, http.Connection.RemoteIpAddress, action);
     }
 
-    private static void SignIn(HttpContext http, AdminSessions sessions, string name)
+    private static void SignIn(HttpContext http, AdminSessions sessions, string name, TimeSpan? lasting = null)
     {
+        lasting = StaySignedIn.Capped(lasting, http.RequestServices.GetRequiredService<ServerOptions>().Security.MaxStayAdminMinutes);
         http.RequestServices.GetRequiredService<SignInLog>().Record(SignInLog.Admin(name), Remote(http), "the administration pages", web: true);
-        http.Response.Cookies.Append(Cookie, sessions.Create(name.Trim().ToLowerInvariant()),
-            new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/" });
+        http.Response.Cookies.Append(Cookie, sessions.Create(name.Trim().ToLowerInvariant(), lasting),
+            new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/", MaxAge = lasting });
     }
 
     // ---- signing in ----
@@ -247,10 +267,13 @@ public static partial class AdminApi
             // A full administrator of the first site is the super administrator.
             var mayChooseSites = super || name is not null && !options.IsSite && role == "full";
             var site = options.IsSite ? new { id = options.SiteId, domain = options.Domains[0], locked = store.PrivacyLocked } : null;
-            return Results.Json(new { name = super ? name![AdminSessions.Super.Length..] : name, sso, setupRequired = !store.HasAdmins(), totp,
+            return Results.Json(new { name = super ? name![AdminSessions.Super.Length..] : name, sso, maxStay = options.Security.MaxStayAdminMinutes, setupRequired = !store.HasAdmins(), totp,
                 organization = Brand(store), role, site, superAdmin = mayChooseSites, domains = name is null ? null : options.Domains,
                 roleName = name is null ? null : role == "sitekeeper" ? "Super administrator (manage only)" : RoleName(store, role),
-                permissions = name is null ? null : Granted(store, name) });
+                permissions = name is null ? null : Granted(store, name),
+                // Shown as a warning until a full administrator of the first site says they know.
+                exposed = name is not null && mayChooseSites && !options.IsSite && FirewallRequest.Exposed(options) &&
+                    ExposureAcknowledged(options, store) is null ? Endpoint(options) : null });
         });
 
         api.MapPost("/setup", (Credentials c, HttpContext http, AdminSessions sessions, MailStore store, ServerOptions options) =>
@@ -263,7 +286,7 @@ public static partial class AdminApi
             if (string.IsNullOrWhiteSpace(c.Name)) return Fail("Enter a name.");
             store.SetAdmin(c.Name, Passwords.Hash(c.Password ?? ""));
             File.Delete(TokenFile(options));
-            SignIn(http, sessions, c.Name);
+            SignIn(http, sessions, c.Name, StaySignedIn.Length(c.Stay));
             Audit(http, $"created the first administrator {c.Name}");
             return Results.Json(Done);
         });
@@ -278,9 +301,13 @@ public static partial class AdminApi
                 // The password was right; ask for the second factor.
                 if (string.IsNullOrWhiteSpace(c.Code))
                     return Results.Json(new { error = "Enter the code from your authenticator app.", totpRequired = true }, statusCode: 401);
-                if (!SecondFactor(store, auth, c.Name!, c.Code, address)) return Fail("That code is not right or was already used.", 401);
+                if (!SecondFactor(store, auth, c.Name!, c.Code, address))
+                {
+                    auth.RecordGuess(SignInLog.Admin(c.Name!));
+                    return Fail("That code is not right or was already used.", 401);
+                }
             }
-            SignIn(http, sessions, c.Name!);
+            SignIn(http, sessions, c.Name!, StaySignedIn.Length(c.Stay));
             return Results.Json(Done);
         });
 
@@ -378,7 +405,7 @@ public static partial class AdminApi
                 store.DeletePasskeys(MailStore.PasskeyOwner(id)); // a new password set for someone shuts every way in
                 TellOfSignInChange(http, store, user, "set a new password");
             }
-            store.SetAccess(id, update.Blocked is { } off ? (Protocol)(off & 31) : user.Blocked, update.Directory ?? user.Directory);
+            store.SetAccess(id, update.Blocked is { } off ? (Protocol)(off & 63) : user.Blocked, update.Directory ?? user.Directory);
             Audit(http, $"updated mailbox {user.Email}{(hash is null ? "" : " and its password")}");
             return Results.Json(Done);
         });
@@ -454,7 +481,8 @@ public static partial class AdminApi
                 certificateExpires = certificates.Leaf.NotAfter.ToUniversalTime(),
                 // The computer belongs to the first site; a further one is told nothing about it.
                 system = options.IsSite ? null : await SystemInfo.ReadAsync(options, http.RequestAborted),
-                advice = Advice(options, store, certificates, updates.Latest, clock.Problem)
+                advice = Advice(options, store, certificates, updates.Latest, clock.Problem,
+                    http.RequestServices.GetRequiredService<VulnerabilityService>().Warning().Count)
             });
         });
 
@@ -464,9 +492,11 @@ public static partial class AdminApi
             var hasPassword = raw.Outbound.SmartHostPassword.Length > 0;
             raw.Outbound.SmartHostPassword = ""; // never sent to the browser
             raw.Oidc.ClientSecret = "";
+            var hasMaxMindKey = raw.Security.MaxMindLicenseKey.Length > 0;
+            raw.Security.MaxMindLicenseKey = "";
             raw.Updates.Token = raw.Backup.Passphrase = raw.Backup.S3.SecretKey = raw.Backup.CopyPassword = raw.Backup.Ftp.Password = "";
             var restartRequired = File.Exists(options.ConfigFile) && NeedsRestart(ConfigFile.Load(options.ConfigFile), options);
-            return Results.Json(new { settings = raw, hasSmartHostPassword = hasPassword, file = options.ConfigFile, restartRequired });
+            return Results.Json(new { settings = raw, hasSmartHostPassword = hasPassword, hasMaxMindKey, file = options.ConfigFile, restartRequired });
         });
 
         api.MapPut("/settings", (SettingsUpdate update, HttpContext http, ServerOptions options) =>
@@ -484,6 +514,10 @@ public static partial class AdminApi
                 next.Outbound.SmartHostPassword = previous.Outbound.SmartHostPassword;
             if (next.Updates.Token.Length == 0 && !update.ClearUpdateToken) next.Updates.Token = previous.Updates.Token;
             if (next.Oidc.ClientSecret.Length == 0) next.Oidc.ClientSecret = previous.Oidc.ClientSecret;
+            next.Security.MaxMindAccountId = next.Security.MaxMindAccountId.Trim();
+            next.Security.MaxMindLicenseKey = next.Security.MaxMindAccountId.Length == 0 ? ""
+                : next.Security.MaxMindLicenseKey.Trim() is { Length: > 0 } key ? key : previous.Security.MaxMindLicenseKey;
+            if (!next.Security.MaxMindAccountId.All(char.IsAsciiDigit)) return Fail("The MaxMind account ID is a number.");
             if (next.Oidc.Enabled && (!Uri.TryCreate(next.Oidc.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps ||
                                       next.Oidc.ClientId.Trim().Length == 0))
                 return Fail("Single sign-on needs the provider's https address and a client id.");
@@ -495,9 +529,15 @@ public static partial class AdminApi
                 http.RequestServices.GetRequiredService<MailStore>().FindRecipient(next.Compliance.JournalMailbox) is null)
                 errors.Add("The journal mailbox must be a mailbox on this server.");
             var (s, from) = (next.Security, Remote(http));
-            var admins = new SignInRules(s.AdminNetworks, s.AdminCountries, s.CountryFile);
-            var mail = new SignInRules(s.WebmailNetworks, s.WebmailCountries, s.CountryFile);
-            errors.AddRange(new[] { admins.Problem, mail.Problem }.OfType<string>().Distinct());
+            var database = s.CountryFile.Length > 0 ? s.CountryFile : options.CountryDatabase;
+            var admins = new SignInRules(s.AdminNetworks, s.AdminCountries, database, s.AdminBlockedCountries);
+            var mail = new SignInRules(s.WebmailNetworks, s.WebmailCountries, database, s.WebmailBlockedCountries);
+            var programs = new SignInRules([], s.MailCountries, database, s.MailBlockedCountries);
+            var junked = new SignInRules([], next.Filtering.JunkCountries, database);
+            errors.AddRange(new[] { admins.Problem, mail.Problem, programs.Problem, junked.Problem }.OfType<string>().Distinct());
+            s.TrustedProxies = s.TrustedProxies.Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+            if (s.TrustedProxies.Any(p => p.Contains('/') ? !IPNetwork.TryParse(p, out _) || p.EndsWith("/0") : !IPAddress.TryParse(p, out _)))
+                errors.Add("Each trusted proxy is an address such as 192.168.1.10, or a network such as 10.0.0.0/28.");
             if (next.Smtp.MtaSts is not ("off" or "testing" or "enforce")) errors.Add("Choose an MTA-STS mode.");
             next.Time.Server = next.Time.Server.Trim();
             if (next.Time.Server.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(next.Time.Server, @"^[A-Za-z0-9.\-]{1,253}(:\d{1,5})?$"))
@@ -621,6 +661,29 @@ public static partial class AdminApi
             return Results.Json(Done);
         });
 
+        api.MapGet("/logs/forward", (ServerOptions options, SyslogForwarder forwarder) => Results.Json(new
+        {
+            options.Logging.Syslog.Host, options.Logging.Syslog.Port, options.Logging.Syslog.Transport,
+            forwarder.Problem, forwarder.LastSent
+        }));
+
+        api.MapPut("/logs/forward", (LogForwardChange change, HttpContext http, ServerOptions options, SyslogForwarder forwarder) =>
+        {
+            if (options.IsSite) return Fail("That concerns the whole server, which the super administrator looks after.", 403);
+            var host = change.Host?.Trim() ?? "";
+            if (host.Length > 0 && Uri.CheckHostName(host) == UriHostNameType.Unknown) return Fail("Enter the collector's name or address.");
+            if (change.Port is < 1 or > 65535) return Fail("Enter a port from 1 to 65535.");
+            if (change.Transport is not ("udp" or "tcp" or "tls")) return Fail("Choose UDP, TCP or TLS.");
+            var wanted = new SyslogOptions { Host = host, Port = change.Port, Transport = change.Transport };
+            var saved = ConfigFile.ReadRaw(options);
+            saved.Logging.Syslog = wanted;
+            ConfigFile.Save(options.ConfigFile, saved);
+            options.Logging.Syslog = wanted;
+            forwarder.Configure(wanted, options.Hostname);
+            Audit(http, host.Length > 0 ? $"set the log to be sent to {host}:{change.Port} over {change.Transport}" : "stopped sending the log elsewhere");
+            return Results.Json(Done);
+        });
+
         api.MapGet("/backup", (HttpContext http, ServerOptions options, MailStore store) =>
         {
             var file = Path.Combine(options.DataDirectory, $"backup-{Guid.NewGuid():N}.db");
@@ -679,6 +742,8 @@ public static partial class AdminApi
         Check(next.Webmail.SetupChances is >= 1 and <= 20, "Webmail setup chances must be 1 to 20.");
         Check(next.Security.MaxAuthFailures is >= 3 and <= 1000, "Failed sign-ins before lockout must be 3 to 1000.");
         Check(next.Security.LockoutMinutes is >= 1 and <= 1440, "Lockout must be 1 to 1440 minutes.");
+        Check(StaySignedIn.Choices.Contains(next.Security.MaxStayAdminMinutes) && StaySignedIn.Choices.Contains(next.Security.MaxStayWebmailMinutes),
+            "Choose the longest sign-in from the list.");
         Check(next.Outbound.SmartHost.Length == 0 || Uri.CheckHostName(next.Outbound.SmartHost) != UriHostNameType.Unknown, "Smart host is not valid.");
         Check(next.Outbound.SmartHostPort is >= 1 and <= 65535, "Smart host port is not valid.");
         Check(next.Outbound.DnsServer.Length == 0 || IPAddress.TryParse(next.Outbound.DnsServer, out _), "DNS server must be an IP address.");
@@ -694,6 +759,8 @@ public static partial class AdminApi
             ("Submission", next.Smtp.Address, next.Smtp.SubmissionPort, running.Smtp.SubmissionPort, running.Smtp.Address),
             ("IMAP", next.Imap.Address, next.Imap.Port, running.Imap.Port, running.Imap.Address),
             ("IMAP over TLS", next.Imap.Address, next.Imap.TlsPort, running.Imap.TlsPort, running.Imap.Address),
+            ("POP3", next.Imap.Address, next.Imap.Pop3Port, running.Imap.Pop3Port, running.Imap.Address),
+            ("POP3 over TLS", next.Imap.Address, next.Imap.Pop3TlsPort, running.Imap.Pop3TlsPort, running.Imap.Address),
             ("ManageSieve", next.Imap.Address, next.Sieve.Port, running.Sieve.Port, running.Imap.Address),
             ("Administration", next.Admin.Address, next.Admin.Port, running.Admin.Port, running.Admin.Address)
         };
@@ -720,7 +787,7 @@ public static partial class AdminApi
     }
 
     private static List<object> Advice(ServerOptions options, MailStore store, CertificateProvider certificates, Upgrade.Release? latest,
-        string? clockProblem)
+        string? clockProblem, int vulnerable)
     {
         var list = new List<object>();
         void Add(string level, string page, string text) => list.Add(new { level, page, text });
@@ -748,8 +815,11 @@ public static partial class AdminApi
         if (!options.Backup.Full.Enabled)
             Add("warning", "backups", "Schedule automatic backups.");
         if (!options.Security.RequireProvisioning) Add("warning", "security", "Provisioning is off, so phones cannot be remotely wiped.");
-        if (!IPAddress.TryParse(options.Admin.Address, out var admin) || !IPAddress.IsLoopback(admin))
-            Add("warning", "network", "This administration page is reachable from the network. Restrict it with a firewall.");
+        if (!options.IsSite && FirewallRequest.Exposed(options))
+            Add(ExposureAcknowledged(options, store) is null ? "warning" : "info", "network",
+                "This administration page is reachable from outside this computer. Limit who may use it under Settings, Security or Country filtering.");
+        if (vulnerable > 0)
+            Add("danger", "cve", $"{vulnerable} component(s) in use have known vulnerabilities.");
         if (options.Filtering.SpamScannerUrl.Length == 0)
             Add("info", options.IsSite ? "settings" : "modules", options.Filtering.SenderChecks == SenderCheckMode.Off
                 ? "Spam Scanner is not set up, and SPF, DKIM and DMARC checks are off: incoming mail is not filtered for spam."

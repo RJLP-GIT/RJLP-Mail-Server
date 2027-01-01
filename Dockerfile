@@ -14,5 +14,5 @@ VOLUME /data
 # 8443 is the web administration page. Inside a container set "Admin": { "Address": "0.0.0.0" } and
 # publish it to the host's loopback only: -p 127.0.0.1:8443:8443
 # 80 is only used to answer Let's Encrypt challenges.
-EXPOSE 25 80 143 443 587 993 8443
+EXPOSE 25 80 110 143 443 587 993 995 8443 8460
 ENTRYPOINT ["dotnet", "rjlp-mail-server.dll", "--config", "/data/rjlp-mail-server.json"]

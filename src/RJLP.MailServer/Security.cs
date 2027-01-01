@@ -42,6 +42,33 @@ public sealed class Authenticator(MailStore store, ServerOptions options, SignIn
     private readonly ConcurrentDictionary<string, DateTime> _verified = new(); // until when
     private readonly byte[] _cacheKey = RandomNumberGenerator.GetBytes(32);
     private readonly string _dummyHash = Passwords.Hash("timing-equalizer");
+    // Failed web sign-ins by name, from wherever they came.
+    private readonly ConcurrentDictionary<string, (int Count, DateTime Since)> _guessed = new();
+    private readonly SignInRules _programs = new([], options.Security.MailCountries, options.CountryDatabase, options.Security.MailBlockedCountries);
+
+    /// <summary>Counts a wrong password or code against the account it was tried on.</summary>
+    public void RecordGuess(string who)
+    {
+        if (_guessed.Count > 50_000) _guessed.Clear();
+        _guessed.AddOrUpdate(who.Trim().ToLowerInvariant(), (1, DateTime.UtcNow), (_, g) =>
+            DateTime.UtcNow - g.Since < TimeSpan.FromMinutes(options.Security.LockoutMinutes) ? (g.Count + 1, DateTime.UtcNow) : (1, DateTime.UtcNow));
+    }
+
+    /// <summary>
+    /// Whether an account is closed to this address because it is being guessed at from many places, each of which
+    /// stays under its own limit. Places it has been signed in to from are not affected, so that its owner is not
+    /// shut out by someone else's guessing.
+    /// </summary>
+    public bool Guarded(string who, IPAddress address)
+    {
+        who = who.Trim().ToLowerInvariant();
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (IPAddress.IsLoopback(address) || store.IpRule(address) == true) return false;
+        if (!_guessed.TryGetValue(who, out var g) || DateTime.UtcNow - g.Since >= TimeSpan.FromMinutes(options.Security.LockoutMinutes) ||
+            g.Count < options.Security.MaxAuthFailures * 3) return false;
+        var network = SignInLog.Network(address);
+        return !store.SignIns(who).Any(s => IPAddress.TryParse(s.Address, out var known) && SignInLog.Network(known) == network);
+    }
 
     /// <summary>True if this address has had too many recent failures.</summary>
     public bool IsLockedOut(IPAddress address)
@@ -104,6 +131,14 @@ public sealed class Authenticator(MailStore store, ServerOptions options, SignIn
     {
         var shownAs = via ?? protocol.ToString();
         if (IsLockedOut(address)) return null;
+        var web = protocol == Protocol.Webmail;
+        if (web && Guarded(login, address)) return null;
+        // Webmail has its own country list; this one is for phones and mail programs.
+        if (!web && !_programs.Allows(address) && store.IpRule(address) != true)
+        {
+            log.LogWarning("{Protocol} sign-in refused from {Address}: its country is not allowed", shownAs, address);
+            return null;
+        }
         var user = Check(login, password, address, protocol);
         if (user is not null)
         {
@@ -116,6 +151,7 @@ public sealed class Authenticator(MailStore store, ServerOptions options, SignIn
         {
             var shown = new string(login.Take(100).Where(c => !char.IsControl(c)).ToArray());
             log.LogWarning("Failed {Protocol} sign-in for {Login} from {Address}", shownAs, shown, address);
+            if (web) RecordGuess(login);
             if (IsLockedOut(address)) log.LogWarning("{Address} is locked out after too many failed sign-ins", address);
         }
         return user;
@@ -186,10 +222,11 @@ public sealed class Authenticator(MailStore store, ServerOptions options, SignIn
     /// <summary>Signs in to the administration interface. Administrators are separate from mailboxes.</summary>
     public bool AuthenticateAdmin(string name, string password, IPAddress address)
     {
-        if (IsLockedOut(address)) return false;
+        if (IsLockedOut(address) || Guarded(SignInLog.Admin(name), address)) return false;
         var hash = store.AdminHash(name);
         if (Passwords.Verify(password, hash ?? _dummyHash) && hash is not null) return true;
         RecordFailure(address);
+        RecordGuess(SignInLog.Admin(name));
         log.LogWarning("Failed administrator sign-in for {Admin} from {Address}", new string(name.Take(100).Where(c => !char.IsControl(c)).ToArray()), address);
         return false;
     }

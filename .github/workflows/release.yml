@@ -25,7 +25,7 @@ jobs:
             mkdir -p "$root/deploy/modules"
             cp rjlp-mail-server.example.json README.md TECHNICAL.md LICENSE.txt THIRD-PARTY-NOTICES.txt "$root/"
             if [ "$rid" = win-x64 ]; then
-              cp deploy/install-windows.ps1 deploy/upgrade-helper-windows.ps1 "$root/deploy/"
+              cp deploy/install-windows.ps1 deploy/upgrade-helper-windows.ps1 deploy/firewall-helper-windows.ps1 "$root/deploy/"
               cp deploy/modules/*.ps1 "$root/deploy/modules/"
               (cd staging && zip -qr "../dist/$name.zip" "$name")
             else

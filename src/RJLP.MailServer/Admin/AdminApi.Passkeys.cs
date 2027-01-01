@@ -57,7 +57,7 @@ public static partial class AdminApi
                 auth.RecordFailure(address);
                 return Fail("That passkey is not registered here.", 401);
             }
-            SignIn(http, sessions, owner[6..]);
+            SignIn(http, sessions, owner[6..], StayAsked(http));
             Audit(http, $"{owner[6..]} signed in with a passkey");
             return Results.Json(Done);
         });
@@ -90,7 +90,8 @@ public static partial class AdminApi
                 auth.RecordFailure(address);
                 return Fail("That passkey is not registered here.", 401);
             }
-            WebmailSignIn(http, sessions, store, user.Id, app: http.Request.Query["app"] == "1" && options.Webmail.AllowAppSignIn);
+            WebmailSignIn(http, sessions, store, user.Id, app: http.Request.Query["app"] == "1" && options.Webmail.AllowAppSignIn,
+                lasting: StayAsked(http));
             return Results.Json(new { ok = true });
         });
     }

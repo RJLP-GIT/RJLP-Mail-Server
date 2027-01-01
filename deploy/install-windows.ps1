@@ -7,6 +7,9 @@
 #   .\install-windows.ps1 -Move -DataDir D:\MailData          move an existing installation (add -RemoveOld to delete the originals)
 #   .\install-windows.ps1 -NoModuleControl                    do not let the administration pages manage the scanner modules
 #                                                             (remembered; -ModuleControl allows it again)
+#   .\install-windows.ps1 -NoFirewallControl                  do not open the administration port in the firewall when the
+#                                                             pages are set to be reached from outside (remembered;
+#                                                             -FirewallControl allows it again)
 #   .\install-windows.ps1 -NoWebUpgrade                       do not let the administration pages upgrade the server
 #                                                             (remembered; -WebUpgrade allows it again)
 [CmdletBinding()]
@@ -19,6 +22,8 @@ param(
     [switch]$RemoveOld,    # after a move that answers, delete the old folders
     [switch]$NoModuleControl,
     [switch]$ModuleControl,
+    [switch]$NoFirewallControl,
+    [switch]$FirewallControl,
     [switch]$NoWebUpgrade,
     [switch]$WebUpgrade
 )
@@ -91,7 +96,7 @@ function Set-ServiceProgram($program, $configFile) {
     # The rule names the program, so replace one that points at an earlier location.
     Remove-NetFirewallRule -DisplayName 'RJLP-Mail Server' -ErrorAction SilentlyContinue
     New-NetFirewallRule -DisplayName 'RJLP-Mail Server' -Direction Inbound -Action Allow -Protocol TCP `
-        -LocalPort 25, 80, 143, 443, 587, 993 -Program "$program\rjlp-mail-server.exe" | Out-Null
+        -LocalPort 25, 80, 110, 143, 443, 587, 993, 995, 4190, 8460 -Program "$program\rjlp-mail-server.exe" | Out-Null
 }
 
 # ---- where things are now ----
@@ -316,6 +321,20 @@ if ($PSBoundParameters.ContainsKey('BackupDir')) {
 
 # Shown on the health page. Empty means the usual places.
 Set-Content (Join-Path $InstallDir 'backup-location.txt') "$BackupDir" -Encoding utf8
+
+# ---- opening the administration port in the firewall ----
+
+if ($NoFirewallControl -or $FirewallControl) {
+    if (-not (Test-Path $settingsKey)) { New-Item $settingsKey -Force | Out-Null }
+    Set-ItemProperty $settingsKey -Name NoFirewallControl -Value ([int][bool]$NoFirewallControl)
+}
+$helper = "$PSScriptRoot\firewall-helper-windows.ps1"
+if (Test-Path $helper) {
+    try {
+        if ((Get-ItemProperty $settingsKey -ErrorAction SilentlyContinue).NoFirewallControl -eq 1) { & $helper -Uninstall }
+        else { & $helper -Install -Requests "$DataDir\firewall-request" }
+    } catch { Write-Warning "The administration port will not be opened in the firewall by itself: $_" }
+}
 
 # ---- managing the scanner modules from the administration pages ----
 

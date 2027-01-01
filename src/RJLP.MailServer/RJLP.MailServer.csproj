@@ -4,7 +4,7 @@
     <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>RJLP.MailServer</RootNamespace>
     <AssemblyName>rjlp-mail-server</AssemblyName>
-    <Version>2.0.2</Version>
+    <Version>2.1.0</Version>
     <Copyright>Copyright (C) 2026 Ryan L</Copyright>
     <PackageLicenseExpression>GPL-2.0-or-later</PackageLicenseExpression>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,14 +16,37 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Admin\wwwroot\*" LogicalName="admin/%(Filename)%(Extension)" />
+    <!-- The install scripts, for updating one component through the upgrade helper. -->
+    <EmbeddedResource Include="..\..\deploy\**\*.ps1;..\..\deploy\**\*.sh;..\..\deploy\*.service" Exclude="..\..\deploy\package.ps1" LogicalName="deploy/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\rjlp-mail-server.example.jso?" LogicalName="rjlp-mail-server.example.json" />
   </ItemGroup>
+
+  <!-- Lists every NuGet package that goes into the program, so that the server can look them up for vulnerabilities. -->
+  <Target Name="ListComponents" DependsOnTargets="ResolvePackageAssets" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <_Component Include="@(RuntimeCopyLocalItems->'%(NuGetPackageId)|%(NuGetPackageVersion)')" />
+      <_Component Include="@(NativeCopyLocalItems->'%(NuGetPackageId)|%(NuGetPackageVersion)')" />
+      <_Component Include="@(RuntimeTargetsCopyLocalItems->'%(NuGetPackageId)|%(NuGetPackageVersion)')" />
+      <!-- A package that only brings in others has no files of its own, but faults are published under its name. -->
+      <_Component Include="@(PackageReference->'%(Identity)|%(Version)')" Condition="!$([System.String]::new('%(PackageReference.Version)').Contains('*'))" />
+    </ItemGroup>
+    <RemoveDuplicates Inputs="@(_Component)">
+      <Output TaskParameter="Filtered" ItemName="_Components" />
+    </RemoveDuplicates>
+    <WriteLinesToFile File="$(IntermediateOutputPath)components.txt" Lines="@(_Components)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)components.txt" LogicalName="components.txt" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <!-- The emergency recovery program reads backups and databases with the server's own code. -->
     <InternalsVisibleTo Include="RJLP-Mail-Emergency-Recovery" />
+    <InternalsVisibleTo Include="RJLP.MailServer.Tests" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="MaxMind.Db" Version="5.3.0" />
     <PackageReference Include="MailKit" Version="5.2.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="9.*" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="9.*" />

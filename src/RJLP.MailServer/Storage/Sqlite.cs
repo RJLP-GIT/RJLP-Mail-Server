@@ -102,6 +102,12 @@ public sealed class SqliteDb : IDisposable
     /// <summary>The key to open a copy with: none for one made before the site's database was encrypted.</summary>
     public static byte[]? KeyFor(string file, byte[]? key) => File.Exists(file) && IsPlain(file) ? null : key;
 
+    /// <summary>Runs work while nothing else can use the connection.</summary>
+    public T Locked<T>(Func<T> work)
+    {
+        lock (_gate) return work();
+    }
+
     /// <summary>Runs one or more statements without parameters.</summary>
     public void Script(string sql)
     {

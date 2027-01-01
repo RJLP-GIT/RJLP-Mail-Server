@@ -84,7 +84,8 @@ public sealed record MessageInfo(long Id, long FolderId, string Subject, string 
 /// <summary>A phone or other client that has connected.</summary>
 public sealed record Device(long UserId, string DeviceId, string DeviceType, long PolicyKey, long PendingPolicyKey, bool WipeRequested, long LastSeenTicks, bool Approved);
 /// <summary>A message waiting to be sent to one recipient.</summary>
-public sealed record QueueItem(long Id, string Sender, string Recipient, byte[] Raw, int Attempts, long CreatedTicks, string Origin);
+public sealed record QueueItem(long Id, string Sender, string Recipient, byte[] Raw, int Attempts, long CreatedTicks, string Origin,
+    Mail.Notify Asked = Mail.Notify.Default, bool Warned = false);
 
 /// <summary>All persistent state: accounts, folders, messages, device sync state and the outbound queue.</summary>
 public sealed partial class MailStore : IDisposable
@@ -148,6 +149,7 @@ public sealed partial class MailStore : IDisposable
         CreateExtrasSchema();
         CreateAccountSchema();
         CreateTlsSchema();
+        CreateSearchIndex();
         // Mailboxes made before a standard folder existed get it now.
         foreach (var id in _db.Query("SELECT id FROM users", r => r.Long(0))) EnsureStandardFolders(id);
     }
@@ -429,6 +431,13 @@ public sealed partial class MailStore : IDisposable
     public List<MessageInfo> Search(long userId, string text, long? folderId, int limit)
     {
         var like = "%" + text.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_") + "%";
+        // Three characters are the least the index can look for.
+        if (SearchIndexReady && text.EnumerateRunes().Count() >= 3)
+            return _db.Query($"""
+                SELECT {MsgCols} FROM messages WHERE user_id=?1 AND (?2=0 OR folder_id=?2) AND
+                  id IN (SELECT rowid FROM message_words WHERE message_words MATCH ?3)
+                ORDER BY received DESC LIMIT ?4
+                """, MapMessage, userId, folderId ?? 0L, "\"" + text.Replace("\"", "\"\"") + "\"", limit);
         return _db.Query($"""
             SELECT {MsgCols} FROM messages WHERE user_id=?1 AND (?2=0 OR folder_id=?2) AND
               (subject LIKE ?3 ESCAPE '\' OR sender LIKE ?3 ESCAPE '\' OR recipients LIKE ?3 ESCAPE '\' OR body_text LIKE ?3 ESCAPE '\' OR attach_text LIKE ?3 ESCAPE '\')
@@ -500,14 +509,19 @@ public sealed partial class MailStore : IDisposable
     public void Enqueue(string sender, string recipient, byte[] raw)
     {
         var now = DateTime.UtcNow.Ticks;
-        _db.Execute("INSERT INTO queue(sender, recipient, raw, next_attempt, created, origin) VALUES(?,?,?,?,?,?)",
-            sender, recipient, raw, now, now, _secrets.Seal(TraceOrigin.Address));
+        _db.Execute("INSERT INTO queue(sender, recipient, raw, next_attempt, created, origin, notify) VALUES(?,?,?,?,?,?,?)",
+            sender, recipient, raw, now, now, _secrets.Seal(TraceOrigin.Address),
+            sender.Length == 0 ? 0 : (int)Mail.DeliveryRequest.For(recipient));
     }
 
     /// <summary>Queued messages whose next attempt is due.</summary>
     public List<QueueItem> DueQueue(int limit) => _db.Query(
-        "SELECT id, sender, recipient, raw, attempts, created, origin FROM queue WHERE next_attempt<=? ORDER BY next_attempt LIMIT ?",
-        r => new QueueItem(r.Long(0), r.Text(1), r.Text(2), r.Blob(3), r.Int(4), r.Long(5), _secrets.Open(r.Text(6)) ?? ""), DateTime.UtcNow.Ticks, limit);
+        "SELECT id, sender, recipient, raw, attempts, created, origin, notify, warned FROM queue WHERE next_attempt<=? ORDER BY next_attempt LIMIT ?",
+        r => new QueueItem(r.Long(0), r.Text(1), r.Text(2), r.Blob(3), r.Int(4), r.Long(5), _secrets.Open(r.Text(6)) ?? "", (Mail.Notify)r.Int(7), r.Int(8) != 0),
+        DateTime.UtcNow.Ticks, limit);
+
+    /// <summary>Notes that the sender has been told a message is delayed, so that they are told only once.</summary>
+    public void MarkQueueWarned(long id) => _db.Execute("UPDATE queue SET warned=1 WHERE id=?", id);
 
     /// <summary>The queue without message contents.</summary>
     public List<(long Id, string Sender, string Recipient, int Attempts, string Error)> QueueSummary() => _db.Query(

@@ -68,9 +68,17 @@ public sealed class SiteHost(ServerOptions main, Func<ServerOptions, IServicePro
         options.Imap.Address = main.Imap.Address;
         options.Imap.Port = main.Imap.Port;
         options.Imap.TlsPort = main.Imap.TlsPort;
+        options.Imap.Pop3Port = main.Imap.Pop3Port;
+        options.Imap.Pop3TlsPort = main.Imap.Pop3TlsPort;
         options.Sieve.Port = main.Sieve.Port;
         options.Antivirus = main.Antivirus;
         options.Updates = main.Updates;
+        // How long a sign-in may be kept is the server's to say.
+        options.Security.MaxStayAdminMinutes = main.Security.MaxStayAdminMinutes;
+        options.Security.MaxStayWebmailMinutes = main.Security.MaxStayWebmailMinutes;
+        // One country database serves every site.
+        options.Security.CountryFile = options.Security.CountryFile.Length > 0 && Inside(folder, options.Security.CountryFile)
+            ? options.Security.CountryFile : main.CountryDatabase;
         // The server's spam scanner serves every site. What one site's users report does not teach it for the others.
         if (options.Filtering.SpamScannerUrl.Length == 0 && main.Filtering.SpamScannerUrl.Length > 0)
         {

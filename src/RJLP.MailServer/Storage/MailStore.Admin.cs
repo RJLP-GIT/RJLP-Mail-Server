@@ -43,6 +43,9 @@ public sealed partial class MailStore
     /// <summary>Makes every device start synchronizing from the beginning, as after a restore.</summary>
     public void ForgetSyncStates() => _db.Execute("DELETE FROM sync_states");
 
+    /// <summary>The version of the SQLite in use, such as 3.50.4.</summary>
+    public string SqliteVersion() => _db.Query("SELECT sqlite_version()", r => r.Text(0))[0];
+
     /// <summary>A stored value, or null.</summary>
     public string? GetMeta(string key) => _db.Query("SELECT value FROM meta WHERE key=?", r => r.Text(0), key).FirstOrDefault();
 

@@ -3,7 +3,7 @@
 Your own mail, calendar and contacts server. Phones connect with **Exchange ActiveSync**, Outlook and other
 programs connect too, and everything is also available in a web browser. It runs on Windows and Linux.
 
-**Version 2.0.2.** This guide is for the people who use the server and those who look after it. Installation,
+**Version 2.1.0.** This guide is for the people who use the server and those who look after it. Installation,
 configuration and everything technical is in the [technical reference](TECHNICAL.md).
 
 ## Contents
@@ -34,12 +34,12 @@ example `mail.example.com`).
 
 1. Open `https://mail.example.com/mail` in a browser.
 2. Enter your email address and password.
-3. Set up **two-factor sign-in**, which webmail always requires: scan the QR code with Authy, Google
+3. Set up **two-factor sign-in**, which webmail asks for: scan the QR code with Authy, Google
    Authenticator, Microsoft Authenticator or a similar app, then type the code it shows.
 4. Save the ten **recovery codes** somewhere safe. Each one replaces a code once, if you lose your phone.
 
-Do this soon after you get your account. You have five tries to finish the setup; after that your administrator
-has to reset it. If you lose both your phone and your recovery codes, ask your administrator for the same reset.
+You can press **Skip for now**, but only a few times (five unless your administrator has changed it); after that
+your administrator has to reset your account before you can sign in. Set it up soon. If you lose both your phone and your recovery codes, ask your administrator for the same reset.
 
 **Passkeys** let you skip the password and code. Under *Settings*, add a passkey (Windows Hello, your phone or a
 security key), then choose *Sign in with a passkey* next time.
@@ -75,6 +75,7 @@ your own server.
 | For | Use | Settings |
 |---|---|---|
 | Mail (Thunderbird, Apple Mail and others) | IMAP | Port 993 SSL/TLS to receive, port 587 STARTTLS to send |
+| Mail in programs or equipment that only collect it | POP3, if your administrator switched it on | Port 995 SSL/TLS (Inbox only) |
 | Calendar and tasks | CalDAV | Server name; if asked for an address, `https://mail.example.com/dav/` |
 | Contacts | CardDAV | The same |
 
@@ -149,7 +150,7 @@ under **More**.
 - **Drafts** are saved as you write and appear on your phone too.
 - **Keep in corner** or **Open in new window** lets you write while reading other mail.
 - **Signatures and templates** are under *Settings*. Your company may give you a signature already.
-- Tick *Ask for a read receipt* to request one.
+- Tick *Ask for a read receipt* to request one, or *Ask for a delivery receipt* to be told when it arrives.
 
 ### Calendar, contacts, tasks and notes
 
@@ -231,7 +232,7 @@ Install from a release package as described in
 The administration page is at `https://localhost:8443` on the server itself. On the first visit enter the setup
 code from the file `admin-setup-token.txt` in the data folder
 (`C:\ProgramData\RJLP-Mail-Server` on Windows) and choose a name and password. Turn on two-factor sign-in under
-*My account*. Never open port 8443 to the internet.
+*My account*. Keep port 8443 off the internet unless you have to reach it from outside; see below.
 
 **Upgrading:** make a backup, then either run the install script from the new release, or use
 *Server → Updates*:
@@ -291,6 +292,10 @@ in `removed-sites` in the data folder, not erased.
   addresses to a catch-all mailbox.
 - **Forgotten password or lost authenticator:** set a new password, or *Sign-in and access → Reset webmail
   two-factor*. Addresses locked out by failed sign-ins are under *Blocked and lockouts*.
+- **Staying logged in:** both sign-in pages offer 30 minutes to 30 days.
+- **Countries:** *Settings → Country filtering* allows (whitelist only) or blocks sign-ins and junks mail by country, with MaxMind's free GeoLite2 database.
+- **Administration from outside:** change the listen address under *Network and ports*; on Windows the firewall
+  port is opened for you, and a warning asks you to acknowledge it.
 - **Leaver:** untick *Allowed to sign in*; mail still arrives. Export the mailbox before deleting it.
 - **Helpdesk and other staff:** on *Access → Administrators* give them a role instead of full rights.
   *Helpdesk* can reset sign-ins and edit contact details. On *Access → Roles* make your own by ticking what it
@@ -321,6 +326,8 @@ consent or a legal basis where you are.
 | Send everyone a daily list of their junk | *Settings → Mail delivery* |
 | Add a disclaimer to outgoing mail | *Settings → Mail delivery* |
 | Keep a copy of all mail (journaling) | *Settings → Mail delivery → Journal mailbox* |
+| Put the server behind a load balancer | *Settings → Security → Load balancer* |
+| Let simple programs collect mail by POP3 | *Settings → Network and ports* (off until you give a port) |
 | Send through your provider | *Settings → Mail delivery* (smart host), needed if port 25 is blocked |
 
 ## Backups and recovery
@@ -357,12 +364,17 @@ anything in a mailbox being removed for good.
 - **Date and time:** *Server → Date and time* shows the server's time and zone and whether the clock is right. A
   clock more than 30 seconds out breaks authenticator codes; you are warned on the Home page and by alert.
 - **Updates:** the Home page tells you when a newer release is out.
+- **Vulnerabilities:** *Server → Vulnerabilities* checks daily for published security faults in everything the
+  server uses, including the official CVE list from cve.org (a one-time download of about 700 MB), updates the virus and spam scanners when their makers fix one, and can update a library, SQLite or the .NET runtime once a fixed package exists.
 - **Uptime monitoring:** point your monitor at `https://your-server/healthz`. For graphs, set a monitoring
   token and read `/metrics`.
 - **Alerts:** enter an address to be emailed about an expiring certificate, a full disk, stuck mail or a failed
   backup.
 - **Certificate:** use automatic Let's Encrypt where you can; phones refuse self-signed certificates.
 - **Logs:** filter, search and download. Set *What to record* to Debug while chasing a problem, then set it back.
+  They can also be sent to a log server (syslog).
+- **A standby server:** *Server → High availability* keeps a second computer up to date and ready to take over.
+  No message is accepted until both have it. See [High availability](docs/high-availability.md).
 - **Outlook problems:** open the mailbox, *Devices → Outlook trace*, record, try again and download the file.
 
 More in [Troubleshooting](TECHNICAL.md#troubleshooting).

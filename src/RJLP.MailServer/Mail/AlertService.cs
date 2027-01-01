@@ -18,7 +18,7 @@ public sealed record Alert(string Key, string Subject, string Text);
 
 /// <summary>Watches for problems and sends mail about them, at most once a day for each.</summary>
 public sealed class AlertService(MailStore store, ServerOptions options, Delivery delivery, Antivirus antivirus, CertificateProvider certificates,
-    BackupService backups, ClockCheck clock, ILogger<AlertService> log) : BackgroundService
+    BackupService backups, ClockCheck clock, VulnerabilityService vulnerabilities, ILogger<AlertService> log) : BackgroundService
 {
     /// <summary>The saved settings.</summary>
     public AlertSettings Settings => store.GetMeta("alerts") is { } json
@@ -53,6 +53,9 @@ public sealed class AlertService(MailStore store, ServerOptions options, Deliver
                 $"clamd at {options.Antivirus.Host}:{options.Antivirus.Port} does not answer. " + (options.Antivirus.AcceptUnscanned
                     ? "Mail is being accepted without a virus check." : "Mail is being turned away until it does.")));
         if (clock.Problem is { } wrong) found.Add(new Alert("clock", "The server's clock is wrong", wrong));
+        if (vulnerabilities.Warning() is { Count: > 0 } affected)
+            found.Add(new Alert("vulnerabilities", "Software in use has known vulnerabilities",
+                string.Join(", ", affected.Select(c => $"{c.Name} {c.Version}")) + ". See Server, Vulnerabilities in the administration pages."));
         return found;
     }
 

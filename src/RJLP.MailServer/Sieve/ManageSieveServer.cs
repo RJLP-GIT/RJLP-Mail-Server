@@ -74,7 +74,7 @@ public sealed class ManageSieveServer(ServerOptions options, MailStore store, Au
     private sealed class Session(ManageSieveServer server, TcpClient client)
     {
         private readonly ManageSieveServer _listener = server;
-        private readonly IPAddress _remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
+        private IPAddress _remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
         private Stream _stream = client.GetStream();
         private readonly byte[] _buffer = new byte[4096];
         private int _start, _end, _errors;
@@ -85,6 +85,8 @@ public sealed class ManageSieveServer(ServerOptions options, MailStore store, Au
 
         public async Task RunAsync(CancellationToken stop)
         {
+            if (Mail.ProxyProtocol.Expected(server.Options.Security.TrustedProxies, _remote))
+                _remote = await Mail.ProxyProtocol.ReadAsync(_stream, stop) ?? _remote;
             await CapabilitiesAsync("ready", stop);
             while (_errors < 10)
             {

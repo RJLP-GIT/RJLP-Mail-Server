@@ -1,0 +1,26 @@
+# Fails, and so sends mail to the repository's owner, when a library in use has a published vulnerability.
+name: Vulnerabilities
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  libraries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 9.0.x
+      - name: Look for vulnerable packages
+        run: |
+          for project in src/*/*.csproj tests/*/*.csproj; do
+            dotnet restore "$project"
+            dotnet list "$project" package --vulnerable --include-transitive | tee report.txt
+            if grep -q 'has the following vulnerable packages' report.txt; then failed=1; fi
+          done
+          [ -z "$failed" ]

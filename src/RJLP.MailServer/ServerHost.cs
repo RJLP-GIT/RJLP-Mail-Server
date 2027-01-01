@@ -30,6 +30,10 @@ public static class ServerHost
         if (Enum.TryParse<LogLevel>(options.Logging?.Level, true, out var level) && LogBuffer.Levels.Contains(level)) logs.Level = level;
         logs.Folder = Path.Combine(options.DataDirectory, "logs");
         logs.KeepDays = options.Logging?.KeepDays ?? 14;
+        var forwarder = new SyslogForwarder();
+        forwarder.Configure(options.Logging?.Syslog ?? new SyslogOptions(), options.Hostname);
+        logs.Forwarder = forwarder;
+        builder.Services.AddSingleton(_ => forwarder);
         builder.Logging.AddProvider(logs);
         // The web interface's log does its own level filtering, so that the level can change without a restart.
         builder.Logging.AddFilter<LogBuffer>(null, LogLevel.Trace);
@@ -52,13 +56,21 @@ public static class ServerHost
             kestrel.Limits.MaxRequestBodySize = options.MaxMessageBytes * 2L;
             var address = IPAddress.Parse(options.Http.Address);
             // A port of 0 disables a listener; a negative port picks a free one (used by tests).
+            // Behind a load balancer, learn who is really there before anything else is read.
+            void Proxied(Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions l) => l.Use(next => async connection =>
+            {
+                try { await Mail.ProxyProtocol.ApplyAsync(connection, options.Security.TrustedProxies); }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException) { return; }
+                await next(connection);
+            });
             if (options.Http.HttpsPort != 0)
-                kestrel.Listen(address, Math.Max(options.Http.HttpsPort, 0), l => l.UseHttps(tls));
+                kestrel.Listen(address, Math.Max(options.Http.HttpsPort, 0), l => { Proxied(l); l.UseHttps(tls); });
             if (options.Http.HttpPort != 0)
-                kestrel.Listen(address, Math.Max(options.Http.HttpPort, 0));
+                kestrel.Listen(address, Math.Max(options.Http.HttpPort, 0), Proxied);
             if (options.Admin.Port != 0)
                 kestrel.Listen(IPAddress.Parse(options.Admin.Address), Math.Max(options.Admin.Port, 0), l =>
                 {
+                    Proxied(l);
                     // Mark the connection so that administration routes answer on this listener only.
                     l.Use(next => connection =>
                     {
@@ -82,6 +94,19 @@ public static class ServerHost
         app.Lifetime.ApplicationStopping.Register(() => sites.DisposeAsync().AsTask().GetAwaiter().GetResult());
         app.Use((HttpContext http, RequestDelegate next) => SiteRouting.InvokeAsync(http, next, sites));
         app.Use(LogRequestsAsync);
+        // Whatever a request changed is on the standby, if there is one, before the answer says it was done.
+        var replica = app.Services.GetRequiredService<Replication.Replicator>();
+        app.Use((HttpContext http, RequestDelegate next) =>
+        {
+            var method = http.Request.Method;
+            if (replica.Link == Replication.ReplicationLink.InSync && !HttpMethods.IsGet(method) && !HttpMethods.IsHead(method) &&
+                !HttpMethods.IsOptions(method) && !http.Request.Path.StartsWithSegments("/api/ha"))
+                http.Response.OnStarting(async () =>
+                {
+                    if (!await replica.CommittedAsync()) http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                });
+            return next(http);
+        });
         app.Use((HttpContext http, RequestDelegate next) =>
         {
             TraceOrigin.From(http.Connection.RemoteIpAddress);
@@ -156,7 +181,18 @@ public static class ServerHost
         services.AddSingleton(options);
         services.AddSingleton(certificates);
         services.AddSingleton(logs);
+        // Registered first, so that it is the last to stop: whatever is taken on the way down still reaches the standby.
+        if (!options.IsSite)
+        {
+            services.AddSingleton<Replication.Replicator>();
+            services.AddHostedService(p => p.GetRequiredService<Replication.Replicator>());
+            // Only listens on a server which has taken over from another, to tell that one so.
+            services.AddSingleton<Replication.ReplicationListener>();
+            services.AddHostedService(p => p.GetRequiredService<Replication.ReplicationListener>());
+        }
         services.AddSingleton<AdminSessions>();
+        services.AddSingleton<GeoIpService>();
+        if (!options.IsSite) services.AddHostedService(p => p.GetRequiredService<GeoIpService>());
         services.AddSingleton<WebmailSessions>();
         if (control is null) services.AddSingleton<AdminControl>();
         else services.AddSingleton(control);
@@ -199,6 +235,9 @@ public static class ServerHost
         services.AddSingleton<Upgrade.UpdateService>();
         // Upgrades and the clock are matters of the whole server.
         if (!options.IsSite) services.AddHostedService(p => p.GetRequiredService<Upgrade.UpdateService>());
+        services.AddSingleton<VulnerabilityService>();
+        services.AddSingleton<Upgrade.ComponentUpdater>();
+        if (!options.IsSite) services.AddHostedService(p => p.GetRequiredService<VulnerabilityService>());
         services.AddSingleton<Delivery>();
         services.AddSingleton<Calendaring.Meetings>();
         services.AddSingleton<Backup.BackupService>();
@@ -222,6 +261,8 @@ public static class ServerHost
         services.AddSingleton<ConnectionTest>();
         services.AddSingleton<Imap.ImapServer>();
         services.AddHostedService(p => p.GetRequiredService<Imap.ImapServer>());
+        services.AddSingleton<Pop3.Pop3Server>();
+        services.AddHostedService(p => p.GetRequiredService<Pop3.Pop3Server>());
         services.AddSingleton<Sieve.ManageSieveServer>();
         services.AddHostedService(p => p.GetRequiredService<Sieve.ManageSieveServer>());
         services.AddSingleton<SmtpServer>();
@@ -242,6 +283,7 @@ public static class ServerHost
             };
             p.GetRequiredService<Delivery>().LimitReached = user => alerts.Raise(new Alert($"limit.{user.Id}",
                 "A mailbox reached its sending limit", $"{user.Email} was stopped from sending more. If this was not expected, change its password."));
+            if (!options.IsSite) p.GetRequiredService<Replication.Replicator>().Warn = alert => alerts.Raise(alert);
             return alerts;
         });
         services.AddSingleton<PushService>();
@@ -261,7 +303,11 @@ public static class ServerHost
     {
         var logs = new LogBuffer { Folder = Path.Combine(options.DataDirectory, "logs"), KeepDays = options.Logging?.KeepDays ?? 14 };
         if (Enum.TryParse<LogLevel>(options.Logging?.Level, true, out var level) && LogBuffer.Levels.Contains(level)) logs.Level = level;
+        // One collector for the whole server.
+        var forwarder = sites.Main.Get<SyslogForwarder>();
+        logs.Forwarder = forwarder;
         var services = new ServiceCollection();
+        services.AddSingleton(_ => forwarder);
         services.AddLogging(b =>
         {
             b.SetMinimumLevel(LogLevel.Information);
@@ -271,6 +317,7 @@ public static class ServerHost
             b.AddFilter<LogBuffer>("Microsoft", LogLevel.Warning);
         });
         services.AddSingleton(sites);
+        services.AddSingleton(_ => sites.Main.Get<Replication.Replicator>());
         AddServices(services, options, new CertificateProvider(options), logs, sites.Main.Get<AdminControl>());
         // The ports, the clock and upgrades are the server's: a site asks the first one about them.
         services.AddSingleton(_ => sites.Main.Get<ClockCheck>());

@@ -8,6 +8,12 @@ namespace RJLP.MailServer.Admin;
 public sealed record SampleEdit(string? Data, string? Kind);
 
 /// <summary>Looking after the scanner modules: their services, and what they can be asked over the network.</summary>
+/// <summary>The component to update and the administrator's password.</summary>
+public sealed record ComponentUpdate(string? Name, string? Password);
+
+/// <summary>Findings to set aside, or with Undo to bring back. No ids means all of the component's.</summary>
+public sealed record AcknowledgeEdit(string? Name, string[]? Ids, bool Undo = false);
+
 public static partial class AdminApi
 {
     private static readonly HttpClient ModuleHttp = new() { Timeout = TimeSpan.FromSeconds(20) };
@@ -37,11 +43,62 @@ public static partial class AdminApi
         });
 
         // The newest releases, asked of GitHub only when the administrator wants to know.
-        api.MapGet("/modules/latest", async (CancellationToken ct) => Results.Json(new
+        api.MapGet("/modules/latest", async (VulnerabilityService vulnerabilities, CancellationToken ct) => Results.Json(new
         {
-            clamav = await LatestAsync("Cisco-Talos/clamav", "clamav-", ct),
-            spamscanner = await LatestAsync("spamscanner/spamscanner", "v", ct)
+            clamav = await vulnerabilities.LatestAsync("clamav", ct),
+            spamscanner = await vulnerabilities.LatestAsync("spamscanner", ct)
         }));
+
+        api.MapGet("/vulnerabilities", (VulnerabilityService vulnerabilities, ModuleControl control) =>
+            Results.Json(new
+            {
+                settings = vulnerabilities.Settings, report = vulnerabilities.Report, helper = control.Available,
+                acknowledged = vulnerabilities.Acknowledged,
+                cve = new { status = vulnerabilities.Cve.Status, busy = vulnerabilities.Reading || vulnerabilities.Cve.Busy, incomplete = vulnerabilities.Cve.Incomplete }
+            }));
+
+        api.MapPut("/vulnerabilities", (VulnerabilitySettings settings, HttpContext http, VulnerabilityService vulnerabilities) =>
+        {
+            if (settings.Patch is not ("security" or "all" or "off")) return Fail("Unknown choice.");
+            vulnerabilities.Save(settings);
+            Audit(http, $"set vulnerability checking to {(settings.Check ? "daily" : "manual")}, module updates to {settings.Patch}, the CVE list {(settings.CveOrg ? "on" : "off")}");
+            return Results.Json(Done);
+        });
+
+        api.MapPost("/vulnerabilities/check", async (VulnerabilityService vulnerabilities, CancellationToken ct) =>
+            Results.Json(await vulnerabilities.CheckAsync(ct)));
+
+        api.MapPost("/vulnerabilities/acknowledge", (AcknowledgeEdit request, HttpContext http, AdminSessions sessions,
+            VulnerabilityService vulnerabilities) =>
+        {
+            var who = sessions.Find(http.Request.Cookies[Cookie]) ?? "a token";
+            var changed = vulnerabilities.Acknowledge(request.Name ?? "", request.Ids, who, request.Undo);
+            if (changed == 0) return Fail("There was nothing to change. Check again.");
+            Audit(http, $"{(request.Undo ? "withdrew the acknowledgement of" : "acknowledged")} " +
+                        $"{(request.Ids is { Length: 1 } one ? one[0] : $"{changed} findings")} in {request.Name}");
+            return Results.Json(Done);
+        });
+
+        // Which of the affected parts of the server itself have a newer package that can be put in place.
+        api.MapGet("/vulnerabilities/updates", async (VulnerabilityService vulnerabilities, Upgrade.ComponentUpdater updater,
+            Upgrade.UpdateService updates, CancellationToken ct) =>
+        {
+            var offers = new List<Upgrade.ComponentOffer>();
+            foreach (var c in vulnerabilities.Affected().Where(c => c.Kind is "library" or "database" or "runtime"))
+                offers.Add(await updater.OfferAsync(new Component(c.Name, c.Version, c.Kind), ct));
+            return Results.Json(new { available = updates.Available, job = updates.Job(), offers });
+        });
+
+        api.MapPost("/vulnerabilities/update", async (ComponentUpdate request, HttpContext http, AdminSessions sessions, Authenticator auth,
+            VulnerabilityService vulnerabilities, Upgrade.ComponentUpdater updater, CancellationToken ct) =>
+        {
+            if (Confirm(http, sessions, auth, request.Password) is { } refused) return refused;
+            if (vulnerabilities.Affected().FirstOrDefault(c => c.Name == request.Name) is not { } c)
+                return Fail("No known vulnerability is listed for that component. Check again.");
+            var version = await updater.ApplyAsync(new Component(c.Name, c.Version, c.Kind), ct);
+            Audit(http, $"started an update of {c.Name} to package version {version}");
+            return Results.Json(Done);
+        });
 
         // What clamd says about itself and its queue.
         api.MapGet("/modules/clamav/stats", async (Antivirus antivirus, CancellationToken ct) =>
@@ -188,25 +245,6 @@ public static partial class AdminApi
             return json.RootElement.TryGetProperty("version", out var version) ? version.GetString() : "unknown";
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException or UriFormatException)
-        {
-            ct.ThrowIfCancellationRequested();
-            return null;
-        }
-    }
-
-    private static async Task<string?> LatestAsync(string repository, string prefix, CancellationToken ct)
-    {
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repository}/releases/latest");
-            request.Headers.UserAgent.ParseAdd("module-check");
-            using var response = await ModuleHttp.SendAsync(request, ct);
-            response.EnsureSuccessStatusCode();
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-            var tag = json.RootElement.GetProperty("tag_name").GetString() ?? "";
-            return tag.StartsWith(prefix, StringComparison.Ordinal) ? tag[prefix.Length..] : tag;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
             ct.ThrowIfCancellationRequested();
             return null;

@@ -132,7 +132,8 @@ public static partial class AdminApi
         var super = admin?.StartsWith(AdminSessions.Super, StringComparison.Ordinal) == true;
         if (super && (path.StartsWithSegments("/api/admin") || path.StartsWithSegments("/api/passkeys") || path.StartsWithSegments("/api/tokens")))
             return "Your own sign-in is managed in the first site.";
-        if (path.StartsWithSegments("/api/upgrade") || path.StartsWithSegments("/api/modules") || path.StartsWithSegments("/api/setup") ||
+        if (path.StartsWithSegments("/api/upgrade") || path.StartsWithSegments("/api/modules") ||
+            path.StartsWithSegments("/api/vulnerabilities") || path.StartsWithSegments("/api/setup") ||
             !super && path.StartsWithSegments("/api/restart"))
             return "That concerns the whole server, which the super administrator looks after.";
         return null;

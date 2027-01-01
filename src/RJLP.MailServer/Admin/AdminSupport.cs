@@ -1,3 +1,4 @@
+using RJLP.MailServer.Storage;
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Security.Cryptography;
@@ -7,8 +8,26 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 namespace RJLP.MailServer.Admin;
 
 /// <summary>Signed-in administrators. Held in memory, so a restart signs everyone out.</summary>
-public class AdminSessions
+public class AdminSessions(MailStore? store = null, ServerOptions? options = null)
 {
+    /// <summary>The longest these pages allow a sign-in to be kept, in minutes.</summary>
+    protected virtual int MaxStayMinutes(SecurityOptions security) => security.MaxStayAdminMinutes;
+
+    // A kept sign-in that is still allowed: lowering the server's longest also ends older, longer ones.
+    private (WebSession Session, string Stamp)? Kept(string token) => store?.FindWebSession(Hashed(token), Area) is { } found &&
+        (options is null || MaxStayMinutes(options.Security) > StaySignedIn.Choices[0] &&
+            DateTime.UtcNow - found.Session.Created < TimeSpan.FromMinutes(MaxStayMinutes(options.Security)))
+        ? found : null;
+
+    /// <summary>Which pages these sessions are for.</summary>
+    protected virtual string Area => "admin";
+
+    private static string Hashed(string token) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(token)));
+
+    // An administrator's longer sign-in ends with their password, and with the account.
+    private string Stamp(string subject) => Area == "admin"
+        ? Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(store?.AdminHash(subject) ?? "removed"))) : "";
+
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(30);
     private readonly ConcurrentDictionary<string, (string Name, DateTime Expires)> _sessions = new();
 
@@ -21,11 +40,16 @@ public class AdminSessions
     /// <summary>Looks for a token signed in elsewhere: a further site asks the first one.</summary>
     public Func<string, string?>? Elsewhere { get; set; }
 
-    /// <summary>Starts a session and returns its random token.</summary>
-    public string Create(string name)
+    /// <summary>
+    /// Starts a session and returns its random token. Without a length it ends after 30 minutes without use and
+    /// with the server; with one it lasts that long from now, restarts included.
+    /// </summary>
+    public string Create(string name, TimeSpan? lasting = null)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        _sessions[token] = (name, DateTime.UtcNow + Idle);
+        if (lasting is { } length && store is not null)
+            store.AddWebSession(Hashed(token), Area, name, Stamp(name), DateTime.UtcNow + length);
+        else _sessions[token] = (name, DateTime.UtcNow + Idle);
         return token;
     }
 
@@ -36,7 +60,13 @@ public class AdminSessions
     public string? Find(string? token, bool extend = true)
     {
         if (token is null) return null;
-        if (!_sessions.TryGetValue(token, out var session)) return Elsewhere?.Invoke(token);
+        if (!_sessions.TryGetValue(token, out var session))
+        {
+            if (store is null || Kept(token) is not { } kept) return Elsewhere?.Invoke(token);
+            if (kept.Stamp == Stamp(kept.Session.Subject)) return kept.Session.Subject;
+            store.DeleteWebSession(Hashed(token));
+            return null;
+        }
         if (session.Expires < DateTime.UtcNow)
         {
             _sessions.TryRemove(token, out _);
@@ -49,13 +79,20 @@ public class AdminSessions
     /// <summary>Signs one session out.</summary>
     public void Remove(string? token)
     {
-        if (token is not null) _sessions.TryRemove(token, out _);
+        if (token is null) return;
+        _sessions.TryRemove(token, out _);
+        store?.DeleteWebSession(Hashed(token));
     }
+
+    /// <summary>How much longer a session of a chosen length has, or null for any other.</summary>
+    public TimeSpan? Remaining(string? token) => token is not null && Kept(token) is { } kept
+        ? kept.Session.Expires - DateTime.UtcNow : null;
 
     /// <summary>Signs out every session of an administrator, optionally keeping one (after a password change).</summary>
     public void RemoveAll(string name, string? except = null)
     {
         foreach (var s in _sessions.Where(s => s.Value.Name == name && s.Key != except)) _sessions.TryRemove(s.Key, out _);
+        store?.DeleteWebSessions(Area, name, except is null ? null : Hashed(except), Stamp(name));
     }
 }
 
@@ -104,6 +141,9 @@ public sealed partial class LogBuffer : ILoggerProvider
     private long _fileBytes;
     private bool _closed;
     private const long MaxFileBytes = 100 * 1024 * 1024;
+
+    /// <summary>Also sends each recorded line elsewhere.</summary>
+    public SyslogForwarder? Forwarder { get; set; }
 
     /// <summary>Where daily log files are written; empty to keep the log in memory only.</summary>
     public string Folder { get; set; } = "";
@@ -220,6 +260,7 @@ public sealed partial class LogBuffer : ILoggerProvider
             var queue = mailbox is null ? buffer._system : buffer._mailbox;
             var entry = new Entry(DateTime.UtcNow, logLevel.ToString(), source, message, mailbox);
             buffer.Write(entry);
+            buffer.Forwarder?.Send(entry);
             queue.Enqueue(entry);
             while (queue.Count > Capacity) queue.TryDequeue(out _);
         }

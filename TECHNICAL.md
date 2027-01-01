@@ -6,7 +6,7 @@ For installing, configuring and developing the server. For everyday use and admi
 An open-source mail, calendar and contacts server that phones connect to with **Exchange ActiveSync**,
 for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything else. Written in C# on .NET 9, stored in SQLite, managed from a web page.
 
-> **Version 2.0.2.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
+> **Version 2.1.0.** Classic Outlook for Windows connects when set up as **Exchange 2013 or earlier**.
 
 ## Contents
 
@@ -27,8 +27,10 @@ for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything els
 | Area | Details |
 |---|---|
 | ActiveSync 12.1, 14.0, 14.1 (16.0 and 16.1 optional) | Folder, mail, contact, calendar, task and note sync both ways; push (Ping and hanging Sync); send, reply, forward; move, delete, flags; attachments; server search; address lookup; meeting responses; out-of-office; free/busy and S/MIME certificate lookup; provisioning and remote wipe |
-| Webmail | Mail, calendar, contacts, tasks, notes and out-of-office in a browser, always with two-factor sign-in |
-| IMAP | For mail programs without ActiveSync |
+| Webmail | Mail, calendar, contacts, tasks, notes and out-of-office in a browser, with two-factor sign-in |
+| IMAP | For mail programs without ActiveSync, with fast resynchronisation (CONDSTORE, QRESYNC) |
+| POP3 | Inbox only, off by default |
+| High availability | A warm standby that holds every accepted message and takes over at the press of a button |
 | CalDAV, CardDAV | Calendars, tasks and contacts for Apple, Thunderbird, DAVx5 and others |
 | Automatic setup | Phones (Autodiscover), Thunderbird and Outlook over IMAP; a setup sheet with a QR code and an iPhone/iPad profile |
 | Rooms and equipment | Mailboxes that accept or decline invitations according to whether they are free |
@@ -41,11 +43,13 @@ for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything els
 | Moving in | Copies mail and folders from another server over IMAP |
 | Calendars | Follow calendars by web address, share one by link, a booking page for people outside |
 | Updates | Notice of new releases; upgrade from administration using GitHub or a package file |
+| Load balancers | PROXY protocol versions 1 and 2 from addresses you name |
+| Logs | Filtered in the web pages, kept in files, and sent to a syslog collector |
 | Outlook on Windows | IMAP, or an Exchange account over MAPI over HTTP |
 | SMTP | Inbound on port 25, authenticated submission on 587 with STARTTLS |
 | Single sign-on and API | OpenID Connect for webmail and administration; access tokens for scripts |
 | Rules from mail programs | ManageSieve (off by default) |
-| Outgoing mail | Direct by MX or through a smart host, retries with back-off, bounce messages, DKIM signing, ARC seals on passed-on mail, optional DANE and TLS reports |
+| Outgoing mail | Direct by MX or through a smart host, retries with back-off, standard bounce messages and delivery receipts (DSN), DKIM signing, ARC seals on passed-on mail, optional DANE and TLS reports |
 | Collaboration | Shared mailboxes, calendars, contacts, task lists and notes with read or write access and send-as; groups; distribution lists |
 | Certificates | Automatic Let's Encrypt with renewal, PFX or PEM upload, signing requests, self-signed for testing |
 | Administration | Web interface with two-factor sign-in, mailbox viewer and calendar; a health page; command line |
@@ -56,7 +60,7 @@ for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything els
 
 - Good spam filtering needs [Spam Scanner](#scanner-modules) and [virus scanning](#virus-scanning) needs ClamAV, both
   installed separately. SPF, DKIM and DMARC checks are built in.
-- No POP3. IMAP carries mail only: no contacts, calendars, tasks or notes (use CalDAV and CardDAV).
+- POP3 collects the Inbox only. IMAP carries mail only: no contacts, calendars, tasks or notes (use CalDAV and CardDAV).
 - IMAP, SMTP, ActiveSync, CalDAV and CardDAV accept a password alone. Two-factor sign-in protects the web
   pages only; use [app passwords](#app-passwords-and-access) for the rest.
 - CalDAV does not send invitations for you (the program does that by mail), and calendars cannot be created
@@ -66,7 +70,7 @@ for Windows and Linux, with webmail, IMAP, CalDAV and CardDAV for everything els
 - No rights management (IRM). Outlook's Delegate Access window is not supported: delegates are set on the
   *Sharing* page.
 - The offline address book has no differential files or photos.
-- One server, one SQLite database: suited to a household or small organisation, not to thousands of users.
+- One active server with an SQLite database per site: a standby can take over, but load is not shared. Suited to a household or small organisation, not to thousands of users.
 
 ## Requirements
 
@@ -246,7 +250,7 @@ setting, the figures for the server and its recommendations. The same groups are
 | People | **Mailboxes**: find and filter; create one or import many from CSV; change several at once (sign-in, storage limit, webmail two-factor reset). Open a mailbox for its profile, ways to sign in, aliases and group membership, devices, sharing, mail, calendar and contacts, rules and recovery. **Groups**: groups and distribution lists. **Move mail in**: copy from another server |
 | Access | **Administrators** (add, remove, choose a role), **Roles**, **API tokens**, **My account** (password, two-factor, passkeys, look) |
 | Mail flow | **Mail queue**; **Message trace** (the last 30 days); **Blocked and lockouts** (see [Protection](#protection-and-alerts)); **DNS** records and DKIM keys; **Mail reports** (DMARC and TLS) |
-| Settings | **General**, **Network and ports**, **Mail delivery**, **Security**, **Sign-in services**, **Modules** (ClamAV and Spam Scanner), **Certificate** and **Customization** |
+| Settings | **General**, **Network and ports**, **Mail delivery**, **Security**, **Country filtering**, **Sign-in services**, **Modules** (ClamAV and Spam Scanner), **Certificate** and **Customization** |
 | Server | **Health** (DNS, certificate, ports, disk space, last backup, scanners, storage locations); **Backups**; **Alerts** (email warnings); **Logs** (see [Logs](#logs)); **Updates** |
 
 The search box at the top finds mailboxes, groups, settings and pages, and the mail, calendar, contacts, tasks and
@@ -259,16 +263,24 @@ apply after a restart; if the new settings stop the server from starting, the pr
 ## Webmail
 
 People open **https://your.host/mail** and sign in with their address and mailbox password. **Two-factor
-sign-in is required.** At the first sign-in they scan a QR code with Authy, Google Authenticator, Microsoft
+sign-in is asked for.** At the first sign-in they scan a QR code with Authy, Google Authenticator, Microsoft
 Authenticator or any TOTP app, confirm with the code, and get ten single-use recovery codes.
 
-- Each sign-in that shows the QR code but does not finish uses one of **5 chances** (`Webmail.SetupChances`).
-  When they are used up, an administrator must choose *Mailboxes → (the mailbox) → Sign-in and access → Reset webmail two-factor* (or run
+- Setup can be put off with **Skip for now**. Each sign-in that shows the QR code but does not finish uses one of
+  **5 chances** (`Webmail.SetupChances`). Until it is set up, the password alone protects that mailbox's webmail,
+  and the installed app does not stay signed in. When the chances are used up, an administrator must choose *Mailboxes → (the mailbox) → Sign-in and access → Reset webmail two-factor* (or run
   `rjlp-mail-server user totp-reset <email>`). The same reset is the way back for a lost phone with no
   recovery codes.
 - Until someone has finished setting up, anyone who knows their password could set it up with their own app.
   Ask people to do it soon after you give them the account.
 - Wrong codes lock webmail for that mailbox for the lockout period.
+- **Stay logged in for** (30 minutes to 30 days) on both sign-in pages. 30 minutes is an idle timeout kept in
+  memory. Longer times run from sign-in and are kept in the database as token hashes (`web_sessions`), so they
+  survive restarts; a password change ends them. After *Skip for now* the most is one day.
+  `Security.MaxStayAdminMinutes` and `MaxStayWebmailMinutes` cap the choice for every site.
+- **Guarding:** besides the per-address lockout, sign-in calls are limited to 30 a minute per address (loopback
+  excepted), and after `3 × Security.MaxAuthFailures` failed web sign-ins to one account it accepts web sign-ins
+  only from networks it has signed in from before, for `LockoutMinutes`. HTTPS answers carry HSTS.
 - The layout follows Outlook: Mail, Calendar, People, Tasks and Notes down the left, commands
   along the top, then folders, the list and the reading pane.
 - **Light and dark:** the button at the top switches; *Settings → Appearance* can follow the device instead. The
@@ -445,11 +457,35 @@ Only switch that on for a provider where nobody but you can set addresses.
 
 ### Limiting where the web pages may be used from
 
-*Settings → Security* takes networks (`192.168.1.0/24`) and two-letter country codes, separately for
-administration and webmail. An address in a listed network is allowed whatever its country; the server itself
-(loopback) is always allowed. Countries need a file of addresses named in `Security.CountryFile`, with lines of
-`first address,last address,code` such as DB-IP's free *IP to Country Lite* CSV; it is not included. Saving is
-refused if the rules would lock you out. A restart applies them. Phones and mail programs are not affected.
+*Settings → Security* takes networks (`192.168.1.0/24`) and *Settings → Country filtering* takes two-letter country
+codes, separately for administration and webmail. The webmail limits cover the password reset page too. An address in a listed network is allowed whatever its country; the server itself
+(loopback) is always allowed. `Security.MailCountries` does the same for sign-ins by phones and mail programs;
+mail arriving from other servers is not refused by country.
+
+Those lists (`AdminCountries`, `WebmailCountries`, `MailCountries`) are **whitelists**: once one names a country,
+every other is refused, as are public addresses of unknown country. `AdminBlockedCountries`,
+`WebmailBlockedCountries` and `MailBlockedCountries` refuse only the countries named and let unknown ones in. A
+country in both is refused; a listed network or loopback is allowed regardless. If the database file disappears
+while running, a whitelist refuses public addresses but a block list stops blocking.
+
+`Filtering.JunkCountries`, listed apart under *Incoming
+mail*, files mail from servers in those countries in Junk Email instead.
+
+Countries are looked up in MaxMind's free **GeoLite2 Country** database, downloaded with your own account
+(`Security.MaxMindAccountId`, `MaxMindLicenseKey`) into `<data>/geoip`, checked daily and copied to a standby. It
+is not part of the packages. Name another `.mmdb`, or a CSV of `first address,last address,code`, in
+`Security.CountryFile` to use that instead. Saving is refused if the rules would lock you out, or if there is no
+database. A restart applies changed lists; a newer database is used at once.
+
+*This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com.*
+
+### Administration from outside
+
+With `Admin.Address` not a loopback address, the server writes the port to `<data>/firewall-request/admin-port`.
+On Windows a task running as SYSTEM (`firewall-helper-windows.ps1`, once a minute) adds that port to the
+*RJLP-Mail Server* firewall rule, and removes it when the address is set back; it reads nothing but the number.
+Install with `-NoFirewallControl` to leave the firewall alone. The pages show a warning until a full administrator
+dismisses it for that address and port, and *Health* records who and when.
 The server must see people's real addresses, so these limits do not work behind a proxy that hides them.
 
 ## Sites and encryption
@@ -526,6 +562,57 @@ owner: keep it as carefully as an administrator password.
   nearly full, mail has been waiting too long, a backup fails or a mailbox reaches its limit. Each is sent at most
   once a day. An alert cannot reach you if the server or its outgoing mail is down.
 
+## Vulnerabilities and patching
+
+*Server → Vulnerabilities* lists the third-party parts in use and what is published against their versions.
+
+| Part | Looked up in | Patched by |
+| --- | --- | --- |
+| NuGet libraries (listed into the program when it is built) | [OSV](https://osv.dev) | Updated from the page, or a newer release |
+| .NET runtime (inside the package) | Microsoft's .NET release list | Updated from the page, or a newer release |
+| SQLite | US National Vulnerability Database | Updated from the page, or a newer release |
+| ClamAV, if it answers | US National Vulnerability Database | The module helper |
+| Spam Scanner, if it answers | OSV (npm) | The module helper |
+
+**Acknowledging.** Findings are shown as a tree (component, severity, finding). An acknowledged one is recorded by
+component name and number with who and when, is left out of the Home page warning and alerts, and stays listed.
+It does not change what is patched automatically.
+
+**Updating one component.** The newest stable package of the same major version (for the runtime, the same minor) is
+downloaded from nuget.org and checked against its published SHA-512. Its files replace the installed ones of the same
+name, in a copy of the program folder that is packed like a release and given to the upgrade helper, so the install
+script and its put-back apply. Nothing new is added: a package needing a newer or additional dependency is refused.
+A SQLite package is refused unless the library inside reports a newer version. What was replaced is recorded in
+`patched-components.txt` beside the program; a later release replaces the files again. It needs the upgrade helper,
+so it is not offered in Docker (pull a newer image) and each server of a standby pair is updated separately.
+
+SQLite is the encrypted build, [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers), so a
+new SQLite release can be used only once that project has released a build of it.
+
+**The official CVE list** (cve.org) is read as well, for every part above, from the releases of
+[CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5). The list cannot be searched remotely, so:
+
+- The first time, the day's complete archive (about 700 MB) is downloaded in the background, opened in
+  `<data>/cve/work` (3 GB free needed, removed afterwards) and read once. Records naming a product in use are
+  kept in `<data>/cve/index.json`.
+- After that, the end-of-day change files and the latest hourly one are applied. Withdrawn records drop out.
+- The whole list is read again if a new library appears after an upgrade, or after 45 days without changes.
+
+Records are matched on product or package name and the version ranges given. Many are written loosely: one that
+names no version, or only source commits, is not counted, and a product under another name is missed. That is why
+the other sources stay. Switch it off with *Also search the official CVE list*. `<data>/cve` is not backed up or
+copied to a standby server.
+
+The check runs five minutes after start and then daily. Results are kept, and stay while a source cannot be
+reached, marked as not checked. Only names and version numbers are sent out (nothing at all to the CVE list, which is searched here). The databases lag behind makers'
+announcements by days at times, and a Linux distribution may fix ClamAV without changing its version number, so a
+finding there can already be fixed.
+
+A module is updated only if it was installed as a module here and its maker's newest release is later than what
+runs: by default only when it has a finding (*Update ClamAV and Spam Scanner by themselves* changes this). One is
+updated at a time, and a version that did not take is tried again after a week. Mail waits while ClamAV is
+replaced, unless unchecked mail is accepted. On a standby server nothing is checked until it takes over.
+
 ## Outlook on Windows
 
 Classic Outlook can connect in two ways. New Outlook and current versions of Outlook cannot add an ActiveSync
@@ -588,6 +675,23 @@ IMAP ports to 0 if you do not need it. Folders shared with you are listed too, s
 
 Thunderbird and Outlook can fill in these settings from the email address alone. Thunderbird looks at
 `autoconfig.<domain>`: add that name to the certificate (*Certificate* page) and to DNS.
+
+## POP3
+
+Off until you give it a port, under *Settings → Network and ports* or as `imap.pop3Port` (usually 110, with
+STLS) and `imap.pop3TlsPort` (usually 995). It shares IMAP's listen address, connection limit and refusal of
+passwords without TLS. A program sees the Inbox only. **What it deletes moves to Deleted Items**, so a program
+set to remove mail after collecting it does not destroy the only copy. It can be switched off per mailbox, and
+accepts app passwords.
+
+## High availability
+
+A warm standby. See [High availability](docs/high-availability.md) for setting up, taking over and limits.
+
+The main server sends the standby the pages each transaction wrote, read from SQLite's write-ahead log (already
+encrypted, as on disk), and compares every database page by page when the connection is made. The standby writes
+each set to a journal before applying it, so its copy is never half changed. Mail and uploads are acknowledged
+only after the standby confirms. Each further site's database and key is included.
 
 ## Rules from mail programs (ManageSieve)
 
@@ -1035,7 +1139,10 @@ web interface rewrites the file without comments and keeps the old one as `.bak`
 | `Logging.Level` | `Information` | `Error`, `Warning`, `Information` or `Debug`; also set on the Logs page |
 | `Logging.KeepDays` | 14 | Days of daily log files kept; 0 writes none |
 | `Imap.Address` / `Port` / `TlsPort` | `0.0.0.0` / 143 / 993 | IMAP listeners (0 = off) |
-| `Imap.AllowInsecureAuth` / `MaxConnections` | false / 200 | |
+| `Imap.AllowInsecureAuth` / `MaxConnections` | false / 200 | Also apply to POP3 |
+| `Imap.Pop3Port` / `Pop3TlsPort` | 0 / 0 | [POP3](#pop3), normally 110 and 995 (0 = off) |
+| `Security.TrustedProxies` | none | Load balancers that send the PROXY protocol |
+| `Logging.Syslog.Host` / `Port` / `Transport` | empty / 514 / `udp` | Syslog collector; `udp`, `tcp` or `tls` |
 | `Webmail.Enabled` / `SetupChances` | true / 5 | Webmail at `/mail` |
 | `Filtering.SenderChecks` | `Mark` | `Off`, `Mark` or `Enforce` |
 | `Filtering.SpamScannerUrl` | empty | Spam Scanner address; empty = not used |
@@ -1063,7 +1170,12 @@ web interface rewrites the file without comments and keeps the old one as `.bak`
 | `Addresses.PlusAddressing` / `CatchAll` | true / none | Extra addresses |
 | `Security.ApproveDevices` / `PasswordReset` | false / false | New devices wait; reset by recovery address |
 | `Monitoring.Token` | empty | Turns on `/metrics` |
-| `Security.CountryFile` | empty | Addresses by country, for the country limits |
+| `Security.AdminBlockedCountries` / `WebmailBlockedCountries` / `MailBlockedCountries` | none | Countries refused sign-in |
+| `Security.CountryFile` | empty | A country database of your own, in place of the downloaded one |
+| `Security.MaxStayAdminMinutes` / `MaxStayWebmailMinutes` | 43200 | Longest *Stay logged in* |
+| `Filtering.JunkCountries` | none | Mail from these countries goes to Junk |
+| `Security.MailCountries` | none | Countries phones and mail programs may sign in from |
+| `Security.MaxMindAccountId` / `MaxMindLicenseKey` | empty | For downloading GeoLite2 Country |
 | `Smtp.MtaSts` | `off` | `off`, `testing` or `enforce` |
 | `Filtering.DeleteMailAfterDays` | 0 | Retention period; 0 keeps mail |
 | `Tls.CertificateFile` / `KeyFile` / `Password` | empty | PFX, or PEM chain and key |
@@ -1093,6 +1205,7 @@ rjlp-mail-server admin password <name>                    create an administrato
 rjlp-mail-server admin delete <name>
 rjlp-mail-server admin totp-reset <name>                  turn off two-factor sign-in
 rjlp-mail-server user export <email> <file.zip>
+rjlp-mail-server ha status                                also: standby [port], takeover, off (server stopped)
 rjlp-mail-server backup create [--differential]           also: list
 rjlp-mail-server backup restore <file> [--only configuration,mailboxes,system]
 rjlp-mail-server module enable|disable <name>             clamav or spamscanner; then restart
@@ -1299,7 +1412,8 @@ mail says UTC. The webmail and administration pages themselves still show times 
   changes are logged.
 - **Administrators can read and change every mailbox**, send as its owner, and download all mail in an
   export or backup. Turn on [two-factor sign-in](#two-factor-sign-in) for each of them.
-- Data is not encrypted at rest. Use disk encryption, and protect the data directory.
+- The databases are encrypted (see [Sites and encryption](#sites-and-encryption)); certificates, logs and the
+  configuration are not. Use disk encryption as well, and protect the data and configuration folders.
 - A signed-in program may only put its own addresses, or ones shared with it for sending, in From and Sender.
 - A successful sign-in forgives earlier failures with that same name only, and IPv6 addresses are counted by /64.
 - The ActiveSync, CalDAV, CardDAV, Outlook and address book endpoints refuse requests carrying a web origin.
@@ -1330,6 +1444,12 @@ To build the release packages on your own computer (Windows), into `Releases\<ve
 powershell -ExecutionPolicy Bypass -File deploy\package.ps1
 ```
 
+To run the tests:
+
+```
+dotnet test tests/RJLP.MailServer.Tests -c Release
+```
+
 It makes the Windows `.zip`, the Linux x64 and ARM64 `.tar.gz`, a Docker `.zip` (the source
 and `Dockerfile`, with instructions) and `SHA256SUMS`.
 
@@ -1339,7 +1459,8 @@ and `Dockerfile`, with instructions) and `SHA256SUMS`.
 | `src/RJLP.MailServer/Eas` | ActiveSync commands |
 | `src/RJLP.MailServer/Smtp`, `Mail` | SMTP receiver, delivery, distribution lists, outbound queue |
 | `src/RJLP.MailServer/Storage` | SQLite store, sharing and access checks. Uses the operating system's SQLite |
-| `src/RJLP.MailServer/Imap`, `Dav`, `Calendaring` | IMAP, CalDAV/CardDAV, meetings and repeats |
+| `src/RJLP.MailServer/Imap`, `Pop3`, `Dav`, `Calendaring` | IMAP, POP3, CalDAV/CardDAV, meetings and repeats |
+| `src/RJLP.MailServer/Replication` | The standby server |
 | `src/RJLP.MailServer/Mapi` | MAPI over HTTP for Outlook |
 | `src/RJLP.MailServer/Acme` | ACME client and renewal |
 | `src/RJLP.MailServer/Backup` | Full and differential backups, encryption, restore, mailbox export |
@@ -1367,7 +1488,9 @@ warranty of merchantability or fitness for a particular purpose. See `LICENSE.tx
 SPDX identifier: `GPL-2.0-or-later`.
 
 The libraries shipped with it (.NET, MailKit, MimeKit, BouncyCastle, QRCoder, SSH.NET) are under MIT-style licences,
-reproduced in `THIRD-PARTY-NOTICES.txt`. That file is written by hand from the packages' own notices: update it when a
+reproduced in `THIRD-PARTY-NOTICES.txt`. The
+MaxMind database reader (MaxMind.Db) is under the Apache License 2.0, which goes with version 3 of the GPL but not
+version 2, so packages that include it are distributed under "or any later version". That file is written by hand from the packages' own notices: update it when a
 library is added or changed.
 
 Exchange ActiveSync is a Microsoft technology. This project is independent and not endorsed by Microsoft.

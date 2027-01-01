@@ -9,7 +9,7 @@ import { composer } from './composer.js';
 import { passkeyButton, passkeyPanel } from './passkeys.js';
 import { itemEditor, itemLabel, itemSummary, contactFields, feedPanel, bookingPanel } from './pim.js';
 import { personalView } from './personal.js';
-import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, importItems, profileFields, logoImage, headerLogo, timeZonePanel } from './ui.js';
+import { h, say, client, actions, button, field, check, input, box, select, panel, table, form, password, when, size, readFile, importPanel, importItems, profileFields, logoImage, headerLogo, timeZonePanel, staySelect } from './ui.js';
 import { clean } from './compose.js';
 import { isDark, applyTheme, watchTheme, appearancePanel, setSiteStyle, icon, tool, avatar, nothing, pane, showMenu, closeMenu, tabs } from './frame.js';
 
@@ -33,6 +33,7 @@ const fresh = () => ({ module: 'mail', at: {}, open: new Set(), message: null, d
   query: '', skip: 0, found: null, adding: false, extra: null, checked: new Set(), anchor: null, expanded: new Set(), formatted: null });
 
 let me = null;          // the signed-in person
+let longestStay; // the longest "Stay logged in" the server allows
 let offerReset = false; // whether a forgotten password can be reset by email
 let mailboxes = [];     // their own mailbox first, then those shared with them
 let state = fresh();
@@ -191,6 +192,7 @@ async function start() {
   brand = session.organization ?? brand;
   setSiteStyle(brand.appearance);
   offerReset = !!session.reset;
+  longestStay = session.maxStay;
   ssoLink = session.sso;
   headerLogo(brand.logo);
   // The app asks for its own long sign-in, even if this browser already has an ordinary one.
@@ -256,11 +258,13 @@ function signIn() {
   const code = input('', { autocomplete: 'one-time-code' });
   const codeField = field('Authenticator code', code, 'Six digits from your app, or one of your recovery codes.');
   codeField.hidden = true;
+  const stay = staySelect(longestStay);
   const submit = async () => {
     try {
       say('');
-      const result = await api('POST', '/login', { email: email.value, password: secret.value, code: code.value, app: installedApp });
-      if (result.setup) setUp(result.setup);
+      const result = await api('POST', '/login', { email: email.value, password: secret.value, code: code.value, app: installedApp,
+        stay: Number(stay.value) });
+      if (result.setup) setUp(result.setup, Number(stay.value));
       else await start();
     } catch (error) {
       if (error.data?.totpRequired) { codeField.hidden = false; code.required = true; code.focus(); }
@@ -270,18 +274,22 @@ function signIn() {
   main.replaceChildren(h('h1', null, 'Sign in'), panel(null,
     logoImage(brand.logo, 'logo-preview'), brand.company && h('p', { class: 'muted' }, brand.company),
     installedApp && h('p', { class: 'muted' }, 'This app stays signed in on this computer until you sign out. Only do this on your own device.'),
-    form(submit, 'Sign in', field('Email address', email), field('Password', secret), codeField),
-    h('div', { class: 'actions' }, ssoLink && h('a', { class: 'button', href: '/mail/api/oidc/start' }, ssoLink), passkeyButton(api, start, installedApp ? '?app=1' : '')),
+    form(submit, 'Sign in', field('Email address', email), field('Password', secret), codeField,
+      // The installed app stays signed in anyway.
+      !installedApp && field('Stay logged in for:', stay)),
+    h('div', { class: 'actions' }, ssoLink && h('a', { class: 'button', href: '/mail/api/oidc/start',
+      onclick: e => { e.currentTarget.href = `/mail/api/oidc/start?stay=${stay.value}`; } }, ssoLink),
+      passkeyButton(api, start, () => installedApp ? '?app=1' : `?stay=${stay.value}`)),
     offerReset && h('p', null, h('a', { href: '/reset', target: '_blank' }, 'Forgot your password?'))));
 }
 
 // First sign-in: add this account to an authenticator app and prove it works.
-function setUp(setup) {
+function setUp(setup, stay) {
   const code = input('', { required: true, autocomplete: 'one-time-code', inputMode: 'numeric' });
   const submit = async () => {
     try {
       say('');
-      const result = await api('POST', '/setup', { token: setup.token, code: code.value, app: installedApp });
+      const result = await api('POST', '/setup', { token: setup.token, code: code.value, app: installedApp, stay });
       main.replaceChildren(h('h1', null, 'Save your recovery codes'), panel(null,
         h('p', { class: 'warning-text' }, 'Each code works once if you lose your phone. They are not shown again.'),
         h('pre', { class: 'mail' }, result.recoveryCodes.join('\n')),
@@ -291,16 +299,26 @@ function setUp(setup) {
       say(error.message, true);
     }
   };
+  const skip = async () => {
+    try {
+      say('');
+      await api('POST', '/setup/skip', { token: setup.token, stay });
+      await start();
+    } catch (error) {
+      if (error.status === 410) signIn();
+      say(error.message, true);
+    }
+  };
   main.replaceChildren(h('h1', null, 'Set up two-factor sign-in'), panel(null,
     h('p', { class: 'warning-text' }, setup.remaining
-      ? `If you leave without finishing, you can start again ${setup.remaining} more time(s) before an administrator has to reset your account.`
-      : 'This is your last chance. If you leave without finishing, an administrator has to reset your account.'),
+      ? `You can skip this now and ${setup.remaining} more time(s). After that an administrator has to reset your account.`
+      : 'This is your last chance. If you skip now, an administrator has to reset your account before you can sign in again.'),
     h('p', null, '1. In Authy, Google Authenticator or Microsoft Authenticator, add an account and scan this code.'),
     h('img', { class: 'qr', src: setup.qr, alt: 'QR code for the authenticator app' }),
     h('p', { class: 'muted' }, 'Cannot scan it? Enter this key by hand: ', h('code', { class: 'secret' }, setup.secret)),
     h('p', null, '2. Enter the code the app now shows.'),
     form(submit, 'Turn on', field('Code', code)),
-    button('Cancel', signIn)));
+    h('div', { class: 'actions' }, button('Skip for now', skip), button('Cancel', signIn))));
 }
 
 // ---- the frame: title bar, search, module switcher ----
@@ -747,7 +765,7 @@ const composeForm = d => d.node ??= composer(composing(), d);
 
 // The values for carrying on with a saved draft.
 const editValues = m => ({
-  draftId: m.id, alias: aliasIn(m.from), to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: m.html, text: m.text, importance: m.importance, receipt: m.receiptRequested,
+  draftId: m.id, alias: aliasIn(m.from), to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: m.html, text: m.text, importance: m.importance, receipt: m.receiptRequested, delivered: m.deliveryRequested,
   carried: m.attachments.filter(a => !a.inline)
 });
 const senderOf = m => mailboxes.find(x => x.sendAs && [x.email, ...x.aliases ?? []].some(a => m.from.toLowerCase().includes(a.toLowerCase()))) ?? mailboxes[0];

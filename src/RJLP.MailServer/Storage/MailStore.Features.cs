@@ -4,7 +4,7 @@ namespace RJLP.MailServer.Storage;
 public sealed record WebmailSecurity(string Secret, long LastStep, List<string> RecoveryHashes, int Tries);
 
 /// <summary>A message as IMAP sees it.</summary>
-public sealed record ImapMessage(long Id, long Uid, bool Read, bool Flagged, int Flags, long ReceivedTicks, int Size)
+public sealed record ImapMessage(long Id, long Uid, bool Read, bool Flagged, int Flags, long ReceivedTicks, int Size, long ModSeq = 1)
 {
     /// <summary>Bit of <see cref="Flags"/> for \Deleted.</summary>
     public const int Deleted = 1;
@@ -46,10 +46,52 @@ public sealed partial class MailStore
               UPDATE messages SET uid=(SELECT uidnext FROM folders WHERE id=NEW.folder_id) WHERE id=NEW.id;
               UPDATE folders SET uidnext=uidnext+1 WHERE id=NEW.folder_id;
             END;
+            CREATE TABLE IF NOT EXISTS imap_sequence(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+            INSERT OR IGNORE INTO imap_sequence VALUES(1, 1);
             CREATE TABLE IF NOT EXISTS oof_sent(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
               address TEXT NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY(user_id, address));
             """);
+        CreateModSeqSchema();
     }
+
+    // Every change to what IMAP shows of a message or folder takes the next number (CONDSTORE, RFC 7162), so that
+    // a program can ask for only what changed since it last looked.
+    private void CreateModSeqSchema()
+    {
+        Column("messages", "modseq", "INTEGER NOT NULL DEFAULT 1");
+        Column("folders", "modseq", "INTEGER NOT NULL DEFAULT 1");
+        const string next = "UPDATE imap_sequence SET value=value+1 WHERE id=1;";
+        const string now = "(SELECT value FROM imap_sequence WHERE id=1)";
+        _db.Script($"""
+            CREATE TRIGGER IF NOT EXISTS messages_modseq_new AFTER INSERT ON messages BEGIN
+              {next}
+              UPDATE messages SET modseq={now} WHERE id=NEW.id;
+              UPDATE folders SET modseq={now} WHERE id=NEW.folder_id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS messages_modseq_changed AFTER UPDATE OF is_read, flagged, iflags, folder_id, uid ON messages
+              WHEN OLD.is_read<>NEW.is_read OR OLD.flagged<>NEW.flagged OR OLD.iflags<>NEW.iflags OR
+                   OLD.folder_id<>NEW.folder_id OR OLD.uid<>NEW.uid BEGIN
+              {next}
+              UPDATE messages SET modseq={now} WHERE id=NEW.id;
+              UPDATE folders SET modseq={now} WHERE id IN (OLD.folder_id, NEW.folder_id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS messages_modseq_gone AFTER DELETE ON messages BEGIN
+              {next}
+              UPDATE folders SET modseq={now} WHERE id=OLD.folder_id;
+            END;
+            """);
+    }
+
+    /// <summary>The connection, for copying the database to a standby server.</summary>
+    internal SqliteDb Database => _db;
+
+    /// <summary>The number of the latest change to a message, or 0 if it is gone.</summary>
+    public long MessageModSeq(long userId, long id) =>
+        _db.Query("SELECT modseq FROM messages WHERE user_id=? AND id=?", r => r.Long(0), userId, id).FirstOrDefault();
+
+    /// <summary>The number of the latest change in a folder.</summary>
+    public long HighestModSeq(long folderId) =>
+        _db.Query("SELECT modseq FROM folders WHERE id=?", r => r.Long(0), folderId).FirstOrDefault() is > 0 and var value ? value : 1;
 
     /// <summary>Adds a column missing from an older database.</summary>
     private void Column(string table, string column, string definition, string? then = null)
@@ -127,8 +169,8 @@ public sealed partial class MailStore
 
     /// <summary>The messages of a folder in IMAP order.</summary>
     public List<ImapMessage> ImapMessages(long userId, long folderId) => _db.Query(
-        "SELECT id, uid, is_read, flagged, iflags, received, size FROM messages WHERE user_id=? AND folder_id=? ORDER BY uid",
-        r => new ImapMessage(r.Long(0), r.Long(1), r.Int(2) != 0, r.Int(3) != 0, r.Int(4), r.Long(5), r.Int(6)), userId, folderId);
+        "SELECT id, uid, is_read, flagged, iflags, received, size, modseq FROM messages WHERE user_id=? AND folder_id=? ORDER BY uid",
+        r => new ImapMessage(r.Long(0), r.Long(1), r.Int(2) != 0, r.Int(3) != 0, r.Int(4), r.Long(5), r.Int(6), r.Long(7)), userId, folderId);
 
     /// <summary>The next IMAP number of a folder.</summary>
     public long UidNext(long folderId) =>

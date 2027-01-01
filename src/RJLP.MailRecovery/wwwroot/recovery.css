@@ -8,6 +8,10 @@ header h1 { font-size: 17px; margin: 0; font-weight: 600; }
 #opened { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .85; }
 main { padding: 18px; }
 h2 { font-size: 15px; margin: 0 0 10px; }
+.unlock { margin-top: 14px; padding: 2px 14px 12px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; background: var(--soft); }
+.unlock h3 { font-size: 14px; margin: 10px 0 2px; }
+.unlock ul { margin: 4px 0 0; padding-left: 20px; }
+label.choice { font-weight: 400; cursor: pointer; }
 .card { background: var(--page); border: 1px solid var(--line); border-radius: 8px; padding: 18px; max-width: 760px; margin: 0 auto 16px; }
 label { display: block; margin: 10px 0 0; font-weight: 600; }
 label small, .hint { display: block; font-weight: 400; opacity: .75; }
