@@ -91,13 +91,20 @@ public sealed class RoleTests : IAsyncLifetime
 
         // Settings yes, but not the ones that decide who gets in or what is copied elsewhere.
         // The test server runs on whichever ports are free, which cannot be saved: give the file real ones first.
+        // They are high ones, since Linux lets an ordinary user open no port below 1024.
+        static int Free()
+        {
+            using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start();
+            return ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        }
         var full = (await _admin.GetFromJsonAsync<JsonNode>("/api/settings"))!["settings"]!;
-        full["http"]!["httpsPort"] = 443;
-        full["smtp"]!["port"] = 25;
-        full["smtp"]!["submissionPort"] = 587;
-        full["imap"]!["port"] = 143;
-        full["imap"]!["tlsPort"] = 993;
-        full["admin"]!["port"] = 8443;
+        full["http"]!["httpsPort"] = Free();
+        full["smtp"]!["port"] = 0;
+        full["smtp"]!["submissionPort"] = 0;
+        full["imap"]!["port"] = 0;
+        full["imap"]!["tlsPort"] = 0;
+        full["admin"]!["port"] = Free();
         (await _admin.PutAsJsonAsync("/api/settings", new { settings = full })).EnsureSuccessStatusCode();
         var settings = (await op.GetFromJsonAsync<JsonNode>("/api/settings"))!["settings"]!;
         var changed = await op.PutAsJsonAsync("/api/settings", new { settings });
